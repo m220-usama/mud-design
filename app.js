@@ -1305,6 +1305,7 @@ function dashOf(st){ return st.layer==="top" ? "5 3" : null; }
 function spread(n,dim){ const c=COVER; if(n<=1) return [dim/2]; const d=(dim-2*c)/(n-1), a=[]; for(let i=0;i<n;i++) a.push(c+i*d); return a; }
 function thin(a,n){ return a.length<=n ? a : a.filter((_,i)=>i%Math.ceil(a.length/n)===0); }
 function barDia(d){ const v=d*U.barScale; return U.metric ? String(Math.round(v)) : v.toFixed(2); }
+function spaceTxt(v){ return barDia(v)+" "+U.barU; }
 function diaTxt(d){ return "Ø"+barDia(d); }
 function ratioTxt(kg,vol){ const r=(vol>0)?kg/vol:NaN; return f2(r, Math.abs(r)<10?1:0); }
 function lenTxt(v){
@@ -1349,7 +1350,9 @@ function shopModel(type,s){
     const pb=mk("Strap beam","beam",bw,bl,tb);
     add(pb,"y",s.bars.dia,s.bars.n,bl-2*cov,"top, along the beam","top");
     add(pb,"y",s.barsBott.dia,s.barsBott.n,bl-2*cov,"bottom, along the beam");
-    add(pb,"s",10,Math.max(2,Math.round(bl/200)+1),2*((bw-2*cov)+(tb-2*cov)),"stirrups @ "+lenTxt(200),"","stirrup");
+    const ns=Math.max(2,Math.round(bl/200)+1), per=2*((bw-2*cov)+(tb-2*cov));
+    const sts=add(pb,"s",10,ns,2*per,"stirrups @ "+spaceTxt(200)+", 4 legs","","stirrup");
+    sts.legs=4;
     const f1=mk("Footing F_1","footing",s.B1rc*1000,s.L1rc*1000,s.t1);
     add(f1,"y",s.bars1.dia,perM(s.bars1.n,f1.W),f1.L-2*cov,"direction I");
     add(f1,"x",s.bars1.dia,perM(s.bars1.n,f1.L),f1.W-2*cov,"direction II");
@@ -1365,7 +1368,8 @@ function shopSchedule(model){
   for(const p of model.parts) for(const st of p.sets){
     const total=st.count*st.length/1000;
     rows.push({mark:st.mark,part:p.name,label:st.label,dia:st.dia,count:st.count,
-      length:st.length,total,totalM:total,kg:barKg(st.dia,total)});
+      length:st.length,total,totalM:total,kg:barKg(st.dia,total),
+      kind:st.kind||"bar",pW:p.W,pT:p.t});
   }
   return rows;
 }
@@ -1375,7 +1379,7 @@ function dLegend(p,x,y){
   p.sets.forEach((st,i)=>{
     const yy=y+i*13;
     o+=sLine(x,yy-3,x+13,yy-3,colOf(st),1.7,dashOf(st));
-    o+=sTxt(x+17,yy,st.mark+"  "+diaTxt(st.dia)+" · "+(st.kind==="stirrup"?st.count+" @ "+lenTxt(200):st.count+" off"),9.5,"start",SC.txt);
+    o+=sTxt(x+17,yy,st.mark+"  "+diaTxt(st.dia)+" · "+(st.kind==="stirrup"?st.count+" @ "+spaceTxt(200):st.count+" off"),9.5,"start",SC.txt);
   });
   return o;
 }
@@ -1425,6 +1429,10 @@ function dEnd(p,W,H){
   for(const st of p.sets){
     if(st.kind==="stirrup"){
       o+=sRect(x0+COVER*sc,y0+COVER*sc,bw-2*COVER*sc,bh-2*COVER*sc,"none",SC.stir,1);
+      if((st.legs||2)>=4){
+        const clr=p.W-2*COVER;
+        for(const f of [1/3,2/3]){ const xx=x0+(COVER+clr*f)*sc; o+=sLine(xx,y0+COVER*sc,xx,y0+bh-COVER*sc,SC.stir,1); }
+      }
       continue;
     }
     const c=colOf(st), d=dashOf(st);
@@ -1454,8 +1462,11 @@ function d3D(p,W,H){
   for(const st of p.sets){
     const c=colOf(st);
     if(st.kind==="stirrup"){
-      for(const q of thin(spread(st.count,p.L),18))
+      const clr=p.W-2*cov, x1=cov+clr/3, x2=cov+2*clr/3;
+      for(const q of thin(spread(st.count,p.L),18)){
         o+=sPoly([V(cov,q,cov),V(p.W-cov,q,cov),V(p.W-cov,q,p.t-cov),V(cov,q,p.t-cov)],"none",SC.stir,0.9);
+        if((st.legs||2)>=4) o+=sPoly([V(x1,q,cov),V(x2,q,cov),V(x2,q,p.t-cov),V(x1,q,p.t-cov)],"none",SC.stir,0.8);
+      }
       continue;
     }
     const z=st.layer==="top" ? p.t-cov : cov;
@@ -1474,7 +1485,19 @@ function d3D(p,W,H){
 }
 
 /* one straight bar with its length */
+function dLoop(r){
+  const W=320,H=80, x0=104, maxW=176, maxH=40;
+  const sc=Math.min(maxW/r.pW,maxH/r.pT);
+  const w=Math.max(r.pW*sc,26), h=Math.max(r.pT*sc,18);
+  const yy=(H-h)/2;
+  let o=sRect(x0+(maxW-w)/2,yy,w,h,"none",SC.stir,1.8);
+  o+=sTxt(4,16,r.mark+" · "+r.count+" stirrups, 4 legs",10,"start",SC.txt);
+  o+=sTxt(4,32,"2 loops",9.5,"start",SC.dim);
+  o+=sTxt(W-6,yy+h/2+3,"P = "+lenTxt(r.length)+" "+U.lenU,9.5,"end",SC.dim);
+  return svgWrap(W,H,o);
+}
 function dBar(r){
+  if(r.kind==="stirrup") return dLoop(r);
   const W=320,H=76,x0=44,x1=276,y=50;
   let o=sLine(x0,y,x1,y,SC.bot,2.2);
   o+=sLine(x0,y-7,x0,y+7,SC.edge,1.2)+sLine(x1,y-7,x1,y+7,SC.edge,1.2);
