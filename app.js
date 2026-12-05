@@ -1404,7 +1404,9 @@ function shopModel(type,s,I){
   const P=[], cov=COVER, perM=(n,dim)=>Math.max(1,Math.round(n*dim/1000));
   const tpc=(I&&I.tpc?I.tpc*10:300);          // plain concrete, cm -> mm
   let mn=0;
-  const mk=(name,kind,W,L,t)=>{const p={name,kind,W,L,t,sets:[]};P.push(p);return p;};
+  const mk=(name,kind,W,L,t)=>{const p={name,kind,W,L,t,sets:[],cols:[]};P.push(p);return p;};
+  const mm=(v,d)=>Math.max(d,Math.round((v||0)*1000));
+  const col=(p,a,b,x,y,wall)=>{p.cols.push({a:mm(a,200),b:mm(b,200),x:x||0,y:y||0,wall:!!wall});};
   const add=(p,dir,dia,count,length,label,layer,kind)=>{
     const st={mark:"B"+(++mn),dir,dia,count:Math.max(1,Math.round(count)),length:Math.max(length,0),
       label,layer:layer||"bottom",kind:kind||"bar"};
@@ -1414,20 +1416,24 @@ function shopModel(type,s,I){
     const p=mk("Strip footing, 1 m slice","footing",s.Brc*1000,1000,s.trc);
     add(p,"x",s.bars.dia,s.bars.n,p.W-2*cov,"across the width");
     add(p,"y",s.barsSec.dia,perM(s.barsSec.n,p.W),p.L-2*cov,"along the strip");
+    col(p,(I&&I.bw)||0.25,1,0,0,true);
   } else if(type==="square"||type==="rect"){
     const p=mk("R.C. footing","footing",s.Brc*1000,s.Lrc*1000,s.trc);
     add(p,"y",s.bars.dia,perM(s.bars.n,p.W),p.L-2*cov,"direction I");
     add(p,"x",s.bars.dia,perM(s.bars.n,p.L),p.W-2*cov,"direction II");
+    col(p,I&&I.a,I&&I.b,0,0);
   } else if(type==="pm"||type==="tm"){
     const p=mk("R.C. footing","footing",s.Brc*1000,s.Lrc*1000,s.trc);
     add(p,"y",s.bars.dia,perM(s.bars.n,p.W),p.L-2*cov,"direction I");
     add(p,"x",s.barsII.dia,perM(s.barsII.n,p.L),p.W-2*cov,"direction II");
+    col(p,I&&I.a,I&&I.b,0,0);
   } else if(type==="cr"||type==="ct"){
     const W=(type==="ct"?(s.B1rc+s.B2rc)/2:s.Bav)*1000, L=s.Lrc*1000;
     const p=mk(type==="ct"?"R.C. footing, trapezoidal, at its average width":"R.C. footing","footing",W,L,s.trc);
     add(p,"y",s.bars.dia,perM(s.bars.n,p.W),L-2*cov,"top, along","top");
     add(p,"y",s.barsBott.dia,perM(s.barsBott.n,p.W),L-2*cov,"bottom, along");
     add(p,"x",s.barsTr.dia,perM(s.barsTr.n,L),W-2*cov,"transverse, top","top");
+    col(p,I&&I.a1,I&&I.b1,0,-p.L/4); col(p,I&&I.a2,I&&I.b2,0,p.L/4);
   } else if(type==="strap"){
     const bl=(s.L1rc/2+s.X+s.L2rc/2)*1000, bw=s.b, tb=s.tb;
     const pb=mk("Strap beam","beam",bw,bl,tb);
@@ -1439,9 +1445,11 @@ function shopModel(type,s,I){
     const f1=mk("Footing F_1","footing",s.B1rc*1000,s.L1rc*1000,s.t1);
     add(f1,"y",s.bars1.dia,perM(s.bars1.n,f1.W),f1.L-2*cov,"direction I");
     add(f1,"x",s.bars1.dia,perM(s.bars1.n,f1.L),f1.W-2*cov,"direction II");
+    col(f1,I&&I.a1,I&&I.b1,0,0);
     const f2=mk("Footing F_2","footing",s.B2rc*1000,s.L2rc*1000,s.t2);
     add(f2,"y",s.bars2.dia,perM(s.bars2.n,f2.W),f2.L-2*cov,"direction I");
     add(f2,"x",s.bars2.dia,perM(s.bars2.n,f2.L),f2.W-2*cov,"direction II");
+    col(f2,I&&I.a2,I&&I.b2,0,0);
   }
   // Every footing detail on the code sheet carries a top mat in both directions
   // and sits on a plain-concrete layer of its own size and thickness.
@@ -1476,6 +1484,67 @@ function dLegend(p,x,y){
   return o;
 }
 
+/* Column kit drawn from the code sheet: the central patch under the column
+   footprint, the column dowels running down to the bottom mat, and the column
+   ties at the top of the footing. The sheet's own diameters and counts are
+   illustrative, so these are schematic: no bar mark, not in the schedule and
+   not in the quantities. */
+function dPatchBox(p,c,sc){
+  const d=Math.max(p.t-COVER,100);
+  const pw=Math.min(c.a+2*d,p.W-2*COVER)*sc, pl=Math.min(c.b+2*d,p.L-2*COVER)*sc;
+  return {pw,pl};
+}
+function dColPlan(p,x0,y0,bw,bh,sc){
+  let o="";
+  for(const c of (p.cols||[])){
+    const cx=x0+bw/2+c.x*sc, cy=y0+bh/2+c.y*sc;
+    const box=dPatchBox(p,c,sc), pw=box.pw, pl=box.pl;
+    o+=sRect(cx-pw/2,cy-pl/2,pw,pl,"none","#44566b",1.0,"4 2");
+    if(!c.wall){
+      for(let k=1;k<=4;k++){
+        const yy=cy-pl/2+pl*k/5; o+=sLine(cx-pw/2,yy,cx+pw/2,yy,"#44566b",0.7,"4 2");
+        const xx=cx-pw/2+pw*k/5; o+=sLine(xx,cy-pl/2,xx,cy+pl/2,"#44566b",0.7,"4 2");
+      }
+    }
+    const aw=Math.min(c.a,p.W-2*COVER)*sc, bl=Math.min(c.b,p.L-2*COVER)*sc;
+    if(c.wall){
+      const n=Math.max(2,Math.round(p.L/200));
+      for(let k=0;k<=n;k++){ const yy=y0+bh*k/n; o+=sRect(cx-2.5,yy-2.5,5,5,SC.edge,SC.edge,0.6); }
+      o+=sRect(cx-aw/2,y0,aw,bh,"none",SC.edge,0.9,"2 2");
+    } else {
+      o+=sRect(cx-aw/2,cy-bl/2,aw,bl,"none",SC.edge,0.9,"2 2");
+      for(const sx of [-1,1]) for(const sy of [-1,1])
+        o+=sRect(cx+sx*(aw/2-4)-2.5,cy+sy*(bl/2-4)-2.5,5,5,SC.edge,SC.edge,0.6);
+      o+=sRect(cx-aw/2-3,cy-bl/2-3,aw+6,bl+6,"none",SC.stir,0.7,"1 2");
+    }
+  }
+  return o;
+}
+function dColSec(p,x0,y0,bw,bh,sc,axis){
+  let o=""; const stub=300;
+  for(const c of (p.cols||[])){
+    const hor = axis==="L" ? c.b : c.a;
+    const cx  = axis==="L" ? x0+bw/2+c.y*sc : x0+bw/2+c.x*sc;
+    const w=Math.min(hor,p.L-2*COVER)*sc;
+    o+=sRect(cx-w/2,y0-stub*sc,w,stub*sc,"#f7f4ec",SC.edge,0.9,"3 2");
+    for(const sg of [-1,1]){
+      const dx=cx+sg*(w/2-Math.min(COVER*sc,w/4));
+      o+=sLine(dx,y0-stub*sc,dx,y0+bh-COVER*sc,SC.edge,1.4);
+    }
+    if(!c.wall){
+      for(let k=1;k<=3;k++){ const ty=y0-stub*sc*(k/4); o+=sLine(cx-w/2,ty,cx+w/2,ty,SC.stir,0.9,"2 2"); }
+    }
+  }
+  return o;
+}
+function dCoverDim(x0,yb,sc){
+  const dy=yb+9;
+  let o=sLine(x0,dy,x0+COVER*sc,dy,SC.dim,0.8);
+  o+=sLine(x0,dy-3,x0,dy+3,SC.dim,0.8)+sLine(x0+COVER*sc,dy-3,x0+COVER*sc,dy+3,SC.dim,0.8);
+  o+=sTxt(x0+COVER*sc+4,dy+3,"cover "+lenTxt(COVER)+" "+U.lenU,8,"start",SC.dim);
+  return o;
+}
+
 /* horizontal projection */
 function dPlan(p,W,H){
   const pad=18, leg=p.sets.length*13+6, w=W-2*pad, h=H-2*pad-leg;
@@ -1493,20 +1562,22 @@ function dPlan(p,W,H){
       else { const x=x0+q*sc; o+=sLine(x,y0+COVER*sc,x,y0+bh-COVER*sc,c,1,d); }
     }
   }
+  o+=dColPlan(p,x0,y0,bw,bh,sc);
   return svgWrap(W,H,o+dLegend(p,pad,H-leg+2));
 }
 
 /* side view: length across, thickness up */
 function dSide(p,W,H){
-  const pad=18, w=W-2*pad, h=H-2*pad;
-  const lt=p.lean?p.lean.t:0, totH=p.t+lt;
+  const pad=18, w=W-2*pad, h=H-2*pad-14;
+  const stub=(p.cols&&p.cols.length)?300:0;
+  const lt=p.lean?p.lean.t:0, totH=p.t+lt+stub;
   const sc=Math.min(w/(p.lean?p.lean.L:p.L), h/totH);
-  const bw=p.L*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-totH*sc)/2;
+  const bw=p.L*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-totH*sc)/2+stub*sc;
   let o="";
   if(p.lean){ const lw=p.lean.L*sc; o+=sRect((W-lw)/2,y0+bh,lw,lt*sc,"#efe9dc",SC.edge,1.1,"4 3"); }
   o+=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
-  o+=sLine(x0,y0-5,x0+COVER*sc,y0-5,SC.dim,0.8)+sLine(x0,y0-8,x0,y0-2,SC.dim,0.8)+sLine(x0+COVER*sc,y0-8,x0+COVER*sc,y0-2,SC.dim,0.8);
-  o+=sTxt(x0+COVER*sc+3,y0-3,"cover "+lenTxt(COVER)+" "+U.lenU,8,"start",SC.dim);
+  o+=dColSec(p,x0,y0,bw,bh,sc,"L");
+  o+=dCoverDim(x0,y0+bh+lt*sc,sc);
   for(const st of p.sets){
     if(st.kind==="stirrup"){
       for(const q of spread(st.count,p.L)) o+=sLine(x0+q*sc,y0+COVER*sc,x0+q*sc,y0+bh-COVER*sc,SC.stir,0.7);
@@ -1522,15 +1593,16 @@ function dSide(p,W,H){
 
 /* end view: width across, thickness up */
 function dEnd(p,W,H){
-  const pad=18, w=W-2*pad, h=H-2*pad;
-  const lt=p.lean?p.lean.t:0, totH=p.t+lt;
+  const pad=18, w=W-2*pad, h=H-2*pad-14;
+  const stub=(p.cols&&p.cols.length)?300:0;
+  const lt=p.lean?p.lean.t:0, totH=p.t+lt+stub;
   const sc=Math.min(w/(p.lean?p.lean.W:p.W), h/totH);
-  const bw=p.W*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-totH*sc)/2;
+  const bw=p.W*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-totH*sc)/2+stub*sc;
   let o="";
   if(p.lean){ const lw=p.lean.W*sc; o+=sRect((W-lw)/2,y0+bh,lw,lt*sc,"#efe9dc",SC.edge,1.1,"4 3"); }
   o+=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
-  o+=sLine(x0,y0-5,x0+COVER*sc,y0-5,SC.dim,0.8)+sLine(x0,y0-8,x0,y0-2,SC.dim,0.8)+sLine(x0+COVER*sc,y0-8,x0+COVER*sc,y0-2,SC.dim,0.8);
-  o+=sTxt(x0+COVER*sc+3,y0-3,"cover "+lenTxt(COVER)+" "+U.lenU,8,"start",SC.dim);
+  o+=dColSec(p,x0,y0,bw,bh,sc,"W");
+  o+=dCoverDim(x0,y0+bh+lt*sc,sc);
   for(const st of p.sets){
     if(st.kind==="stirrup"){
       o+=sRect(x0+COVER*sc,y0+COVER*sc,bw-2*COVER*sc,bh-2*COVER*sc,"none",SC.stir,1);
@@ -1554,7 +1626,8 @@ function d3D(p,W,H){
   const pr=(x,y,z)=>[(x-y)*ax,(x+y)*ay-z];
   const xs=[],ys=[];
   const dxL=p.lean?(p.lean.W-p.W)/2:0, dyL=p.lean?(p.lean.L-p.L)/2:0, zL=p.lean?-p.lean.t:0;
-  for(const x of [-dxL,p.W+dxL]) for(const y of [-dyL,p.L+dyL]) for(const z of [zL,p.t]){const q=pr(x,y,z); xs.push(q[0]); ys.push(q[1]);}
+  const zT=(p.cols&&p.cols.length)?p.t+300:p.t;
+  for(const x of [-dxL,p.W+dxL]) for(const y of [-dyL,p.L+dyL]) for(const z of [zL,zT]){const q=pr(x,y,z); xs.push(q[0]); ys.push(q[1]);}
   const minx=Math.min.apply(null,xs),maxx=Math.max.apply(null,xs),miny=Math.min.apply(null,ys),maxy=Math.max.apply(null,ys);
   const sc=Math.min((W-2*pad)/Math.max(maxx-minx,1),(H-2*pad)/Math.max(maxy-miny,1));
   const ox=(W-(maxx-minx)*sc)/2-minx*sc, oy=(H-(maxy-miny)*sc)/2-miny*sc;
@@ -1587,6 +1660,14 @@ function d3D(p,W,H){
     o+=face([V(-dx,-dy,lz),V(p.W+dx,-dy,lz),V(p.W+dx,p.L+dy,lz),V(-dx,p.L+dy,lz)],"#efe9dc",0.55);
     o+=face([V(-dx,-dy,lz),V(p.W+dx,-dy,lz),V(p.W+dx,-dy,0),V(-dx,-dy,0)],"#e6dfd0",0.75);
     o+=face([V(p.W+dx,-dy,lz),V(p.W+dx,p.L+dy,lz),V(p.W+dx,p.L+dy,0),V(p.W+dx,-dy,0)],"#ded7c8",0.75);
+  }
+  for(const c of (p.cols||[])){
+    const cx=p.W/2+c.x, cy=p.L/2+c.y, z0=p.t, z1=p.t+300;
+    const x1=Math.max(cx-c.a/2,0), x2=Math.min(cx+c.a/2,p.W), y1=Math.max(cy-c.b/2,0), y2=Math.min(cy+c.b/2,p.L);
+    o+=face([V(x1,y1,z1),V(x2,y1,z1),V(x2,y2,z1),V(x1,y2,z1)],"#cfe0f2",0.30);
+    o+=face([V(x1,y1,z0),V(x2,y1,z0),V(x2,y1,z1),V(x1,y1,z1)],"#a9c4e0",0.30);
+    o+=face([V(x2,y1,z0),V(x2,y2,z0),V(x2,y2,z1),V(x2,y1,z1)],"#bcd2ea",0.28);
+    for(const q of [[x1,y1],[x2,y1],[x2,y2],[x1,y2]]){const a=V(q[0],q[1],z1), b=V(q[0],q[1],z0); o+=sLine(a[0],a[1],b[0],b[1],SC.edge,1);}
   }
   const E=(a,b)=>o+=sLine(a[0],a[1],b[0],b[1],SC.edge,1.2);
   for(const z of [0,p.t]){
