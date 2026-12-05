@@ -1433,7 +1433,8 @@ function shopModel(type,s,I){
     add(p,"y",s.bars.dia,perM(s.bars.n,p.W),L-2*cov,"top, along","top");
     add(p,"y",s.barsBott.dia,perM(s.barsBott.n,p.W),L-2*cov,"bottom, along");
     add(p,"x",s.barsTr.dia,perM(s.barsTr.n,L),W-2*cov,"transverse, top","top");
-    col(p,I&&I.a1,I&&I.b1,0,-p.L/4); col(p,I&&I.a2,I&&I.b2,0,p.L/4);
+    const Lm=p.L, x1=(type==="ct"?((I&&I.D)||0):((I&&I.b1)||0)/2), x2=x1+((I&&I.S)||0);
+    col(p,I&&I.a1,I&&I.b1,0,x1*1000-Lm/2); col(p,I&&I.a2,I&&I.b2,0,x2*1000-Lm/2);
   } else if(type==="strap"){
     const bl=(s.L1rc/2+s.X+s.L2rc/2)*1000, bw=s.b, tb=s.tb;
     const pb=mk("Strap beam","beam",bw,bl,tb);
@@ -1498,12 +1499,16 @@ function dColPlan(p,x0,y0,bw,bh,sc){
   let o="";
   for(const c of (p.cols||[])){
     const cx=x0+bw/2+c.x*sc, cy=y0+bh/2+c.y*sc;
-    const box=dPatchBox(p,c,sc), pw=box.pw, pl=box.pl;
-    o+=sRect(cx-pw/2,cy-pl/2,pw,pl,"none","#44566b",1.0,"4 2");
+    const box=dPatchBox(p,c,sc);
+    const ex1=x0+COVER*sc, ex2=x0+bw-COVER*sc, ey1=y0+COVER*sc, ey2=y0+bh-COVER*sc;
+    const px1=Math.max(cx-box.pw/2,ex1), px2=Math.min(cx+box.pw/2,ex2);
+    const py1=Math.max(cy-box.pl/2,ey1), py2=Math.min(cy+box.pl/2,ey2);
+    const pw=Math.max(px2-px1,2), pl=Math.max(py2-py1,2);
+    o+=sRect(px1,py1,pw,pl,"none","#44566b",1.0,"4 2");
     if(!c.wall){
       for(let k=1;k<=4;k++){
-        const yy=cy-pl/2+pl*k/5; o+=sLine(cx-pw/2,yy,cx+pw/2,yy,"#44566b",0.7,"4 2");
-        const xx=cx-pw/2+pw*k/5; o+=sLine(xx,cy-pl/2,xx,cy+pl/2,"#44566b",0.7,"4 2");
+        const yy=py1+pl*k/5; o+=sLine(px1,yy,px1+pw,yy,"#44566b",0.7,"4 2");
+        const xx=px1+pw*k/5; o+=sLine(xx,py1,xx,py1+pl,"#44566b",0.7,"4 2");
       }
     }
     const aw=Math.min(c.a,p.W-2*COVER)*sc, bl=Math.min(c.b,p.L-2*COVER)*sc;
