@@ -2,12 +2,28 @@
 // Every formula and rule below is taken from Eng. Yasser El-Leathy, "Shallow Foundations"
 // course notes. Page references are the printed page numbers of those notes.
 
-const GAMMA_C = 1.5, COVER = 70, ASMIN_MIN = 565; // p.9 gamma_c=1.5 ; p.36 cover 70 ; p.15 5D12/m
+const GAMMA_C = 1.5, COVER = 70, ASMIN_MIN = 565;
+
+// Renders engineering notation with real subscripts / superscripts.
+// Data strings are written as B_p.c., F_act, A_s,min, 10^6 and turned into HTML here.
+function H(t){
+  if(t===null||t===undefined) return "";
+  let x=String(t);
+  x=x.replace(/\^(\d+)/g,"<sup>$1</sup>");
+  x=x.replace(/_([A-Za-z0-9][A-Za-z0-9.,]*)/g,"<sub>$1</sub>");
+  x=x.replace(/<=/g,"≤").replace(/>=/g,"≥");
+  return x;
+} // p.9 gamma_c=1.5 ; p.36 cover 70 ; p.15 5D12/m
 
 const TYPES = {
   strip:  {name:"Strip footing (per metre)", ref:"notes p.18-31"},
   square: {name:"Isolated square footing",    ref:"notes p.32-52"},
-  rect:   {name:"Isolated rectangular footing",ref:"notes p.53-80"}
+  rect:   {name:"Isolated rectangular footing",ref:"notes p.53-80"},
+  pm:     {name:"Isolated footing, subjected to permanent moment (shifted)",ref:"notes p.84-97"},
+  tm:     {name:"Isolated footing, subjected to temporary moment (not shifted)",ref:"notes p.98-124"},
+  cr:     {name:"Combined rectangular footing, column near an existing building",ref:"notes p.204-236"},
+  ct:     {name:"Combined trapezoidal footing, column near an existing building",ref:"notes p.237-251"},
+  strap:  {name:"Strap beam",ref:"notes p.169-203"}
 };
 
 const FIELDS = {
@@ -18,7 +34,7 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",   label:"Depth coefficient C1", v:5.0},
+    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
     {k:"J",    label:"Lever arm J", v:0.826}
   ],
   square: [
@@ -29,7 +45,7 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:40},
-    {k:"C1",   label:"Depth coefficient C1", v:5.0},
+    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
     {k:"J",    label:"Lever arm J", v:0.826}
   ],
   rect: [
@@ -40,10 +56,95 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:30},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:400},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",   label:"Depth coefficient C1", v:5.0},
+    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
     {k:"J",    label:"Lever arm J", v:0.826}
+  ],
+  pm: [
+    {k:"Pw",   label:"Column working load P_w (kN)", v:1500},
+    {k:"Mx",   label:"Permanent moment M_x (kN.m)", v:450},
+    {k:"My",   label:"Permanent moment M_y (kN.m)", v:600},
+    {k:"qall", label:"Allowable bearing capacity q_all (kN/m²)", v:150},
+    {k:"a",    label:"Column a (m)", v:0.40},
+    {k:"b",    label:"Column b (m)", v:0.70},
+    {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
+    {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
+    {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
+    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
+    {k:"J",    label:"Lever arm J", v:0.826}
+  ],
+  tm: [
+    {k:"Pw",   label:"Column working load P_w (kN)", v:1500},
+    {k:"M",    label:"Temporary moment M (kN.m)", v:400},
+    {k:"qall", label:"Allowable bearing capacity q_all (kN/m²)", v:150},
+    {k:"a",    label:"Column a (m)", v:0.40},
+    {k:"b",    label:"Column b (m)", v:0.70},
+    {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
+    {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
+    {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
+    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
+    {k:"J",    label:"Lever arm J", v:0.826}
+  ],
+  cr: [
+    {k:"P1w", label:"P_1w at the property-line column (kN)", v:1000},
+    {k:"P2w", label:"P_2w at the interior column (kN)", v:2200},
+    {k:"S",   label:"Column spacing S (m)", v:4.5},
+    {k:"qall",label:"Allowable bearing capacity q_all (kN/m²)", v:200},
+    {k:"a1",  label:"Column 1 a_1 across the width (m)", v:0.45},
+    {k:"b1",  label:"Column 1 b_1 along the length (m)", v:0.50},
+    {k:"a2",  label:"Column 2 a_2 across the width (m)", v:0.45},
+    {k:"b2",  label:"Column 2 b_2 along the length (m)", v:0.70},
+    {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
+    {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
+    {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
+    {k:"C1",  label:"Depth coefficient C_1", v:5.0},
+    {k:"J",   label:"Lever arm J", v:0.826}
+  ],
+  ct: [
+    {k:"P1w", label:"P_1w at the property-line column (kN)", v:1800},
+    {k:"P2w", label:"P_2w at the interior column (kN)", v:1600},
+    {k:"S",   label:"Column spacing S (m)", v:5.0},
+    {k:"D",   label:"D from the column C.L. to the boundary (m)", v:0.25},
+    {k:"proj",label:"Projection beyond the far column (m)", v:0.75},
+    {k:"qall",label:"Allowable bearing capacity q_all (kN/m²)", v:250},
+    {k:"a1",  label:"Column 1 a_1 across the width (m)", v:0.45},
+    {k:"b1",  label:"Column 1 b_1 along the length (m)", v:0.50},
+    {k:"a2",  label:"Column 2 a_2 across the width (m)", v:0.45},
+    {k:"b2",  label:"Column 2 b_2 along the length (m)", v:0.70},
+    {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
+    {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
+    {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
+    {k:"C1",  label:"Depth coefficient C_1", v:5.0},
+    {k:"J",   label:"Lever arm J", v:0.826}
+  ],
+  strap: [
+    {k:"P1w", label:"P_1w at the property-line column (kN)", v:1000},
+    {k:"P2w", label:"P_2w at the interior column (kN)", v:2200},
+    {k:"S",   label:"Column spacing S (m)", v:7.0},
+    {k:"qall",label:"Allowable bearing capacity q_all (kN/m²)", v:200},
+    {k:"a1",  label:"Column 1 a_1 across the beam (m)", v:0.45},
+    {k:"b1",  label:"Column 1 b_1 along the beam (m)", v:0.50},
+    {k:"a2",  label:"Column 2 a_2 across the beam (m)", v:0.45},
+    {k:"b2",  label:"Column 2 b_2 along the beam (m)", v:0.70},
+    {k:"bb",  label:"Strap-beam width b (mm)", v:700},
+    {k:"C1b", label:"Beam depth coefficient C_1", v:4.5},
+    {k:"Jb",  label:"Beam lever arm J", v:0.818},
+    {k:"mu",  label:"Beam minimum-steel coefficient (%)", v:0.3125},
+    {k:"t1",  label:"F_1 footing thickness t_1 (mm)", v:400},
+    {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
+    {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
+    {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
+    {k:"C1",  label:"Footing depth coefficient C_1", v:5.0},
+    {k:"J",   label:"Footing lever arm J", v:0.826}
   ]
 };
+
+// solve B in  N/(B(B+dl)) + 6M/(B(B+dl)^2) = q   (p.101-102, p.88)
+function solveB(N,M,dl,q){
+  const g = B => { const L=B+dl; return N/(B*L) + 6*M/(B*L*L) - q; };
+  let lo=0.3, hi=60;
+  for(let i=0;i<300;i++){ const mid=(lo+hi)/2; if(g(mid)>0) lo=mid; else hi=mid; }
+  return (lo+hi)/2;
+}
 
 // ---------- helpers ----------
 const f = (x,d=2)=> (x===null||x===undefined||Number.isNaN(x)) ? "—" :
@@ -269,6 +370,523 @@ function compute(type, I){
              ["Bar selection",bars.n+" Ø"+bars.dia+" / m'  (provided "+f(bars.provided,0)+" mm²/m)",null,null,"app convention"]]}
     ];
   }
+  if(type==="pm" || type==="tm"){
+    const s={};
+    const isPM = (type==="pm");
+    const dl = I.b - I.a;
+    let Bpc,Lpc,Brc,Lrc,rows1=[];
+    if(I.tpc>=20){
+      const Bs = isPM ? (-dl+Math.sqrt(dl*dl+4*(I.Pw/I.qall)))/2 : solveB(I.Pw,I.M,dl,I.qall);
+      Bpc = up(Bs,0.10); Lpc = Bpc + dl;
+      Brc = Bpc-2*tpc; Lrc = Lpc-2*tpc;
+      rows1.push(["Side difference","L_p.c. - B_p.c. = b - a",dl,"m",isPM?"p.88":"p.101"],
+                 ["P.C. width",isPM?"B_p.c. (B_p.c. + (b-a)) = P_w / q_all":"B_p.c. solved with F1 = q_all and L_p.c. - B_p.c. = b - a",Bpc,"m",isPM?"p.88":"p.102"],
+                 ["P.C. length","L_p.c. = B_p.c. + (b - a)",Lpc,"m",isPM?"p.88":"p.102"],
+                 ["R.C. width","B_r.c. = B_p.c. - 2 t_p.c.",Brc,"m",isPM?"p.88":"p.102"],
+                 ["R.C. length","L_r.c. = L_p.c. - 2 t_p.c.",Lrc,"m",isPM?"p.88":"p.102"]);
+    } else {
+      const Bs = isPM ? (-dl+Math.sqrt(dl*dl+4*(I.Pw/I.qall)))/2 : solveB(I.Pw,I.M,dl,I.qall);
+      Brc = up(Bs,0.10); Lrc = Brc + dl;
+      Bpc = Brc+2*tpc; Lpc = Lrc+2*tpc;
+      rows1.push(["Side difference","L_r.c. - B_r.c. = b - a",dl,"m",isPM?"p.88":"p.102"],
+                 ["R.C. width",isPM?"B_r.c. (B_r.c. + (b-a)) = P_w / q_all":"B_r.c. solved with F1 = q_all and L_r.c. - B_r.c. = b - a",Brc,"m",isPM?"p.88":"p.102"],
+                 ["R.C. length","L_r.c. = B_r.c. + (b - a)",Lrc,"m",isPM?"p.88":"p.102"],
+                 ["P.C. width","B_p.c. = B_r.c. + 2 t_p.c.",Bpc,"m",isPM?"p.88":"p.102"],
+                 ["P.C. length","L_p.c. = L_r.c. + 2 t_p.c.",Lpc,"m",isPM?"p.88":"p.102"]);
+    }
+    if(I.BpcOv){ Bpc=I.BpcOv; Lpc=Bpc+dl; Brc=Bpc-2*tpc; Lrc=Lpc-2*tpc;
+      rows1.push(["Adopted","B_p.c. entered by the designer → B_r.c. = B_p.c. - 2 t_p.c., L_r.c. = L_p.c. - 2 t_p.c.",Brc,"m (B_r.c.)",isPM?"p.88":"p.102"]); }
+    if(I.LpcOv){ Lpc=I.LpcOv; Bpc=Lpc-dl; Brc=Bpc-2*tpc; Lrc=Lpc-2*tpc;
+      rows1.push(["Adopted","L_p.c. entered by the designer → B_p.c. = L_p.c. - (b - a)",Lpc,"m (L_p.c.)",isPM?"p.88":"p.102"]); }
+
+    let ZI,ZII,MI,MII,dI,dII,rowsD=[],ex=null,ey=null,F1=null,F2=null,F3=null,F1av=null,F2av=null;
+    if(isPM){
+      ex = I.Mx/I.Pw; ey = I.My/I.Pw;
+      const Fact = PUL/(Brc*Lrc);
+      ZI = Lrc/2 - I.b/2 + ex;
+      ZII = Brc/2 - I.a/2 + ey;
+      MI = Fact*ZI*Brc*ZI/2;
+      MII = Fact*ZII*Lrc*ZII/2;
+      dI = I.C1*Math.sqrt(MI*1e6/(I.Fcu*Brc*1000));
+      dII = I.C1*Math.sqrt(MII*1e6/(I.Fcu*Lrc*1000));
+      rowsD=[["Shift along L","e_x = M_x / P_w",ex,"m","p.85"],
+             ["Shift along B","e_y = M_y / P_w",ey,"m","p.85"],
+             ["Contact pressure","F_act = P_u.l. / (B_r.c. x L_r.c.)",Fact,"kN/m²","p.89"],
+             ["Direction I","Z_I = L_r.c./2 - b/2 + e_x",ZI,"m","p.89"],
+             ["","M_I = (F_act x Z_I x B_r.c.) x Z_I / 2",MI,"kN.m","p.89"],
+             ["","d_I = C1 sqrt(M_I x 10^6 / (F_cu x B_r.c.))",dI,"mm","p.90"],
+             ["Direction II","Z_II = B_r.c./2 - a/2 + e_y",ZII,"m","p.90"],
+             ["","M_II = (F_act x Z_II x L_r.c.) x Z_II / 2",MII,"kN.m","p.90"],
+             ["","d_II = C1 sqrt(M_II x 10^6 / (F_cu x L_r.c.))",dII,"mm","p.90"],
+             ["Governing","d = the larger of d_I and d_II",Math.max(dI,dII),"mm","p.91"]];
+      Object.assign(s,{Fact,ex,ey});
+    } else {
+      const MUL = 1.5*I.M;
+      const Fact = PUL/(Brc*Lrc);
+      F1 = Fact + 6*MUL/(Brc*Lrc*Lrc);
+      F2 = Fact - 6*MUL/(Brc*Lrc*Lrc);
+      ZI = (Lrc-I.b)/2;
+      F3 = ((Lrc-ZI)/Lrc)*(F1-F2) + F2;
+      F1av = (F1+F3)/2;
+      MI = F1av*ZI*Brc*ZI/2;
+      dI = I.C1*Math.sqrt(MI*1e6/(I.Fcu*Brc*1000));
+      ZII = (Brc-I.a)/2;
+      F2av = (F1+F2)/2;
+      MII = F2av*ZII*Lrc*ZII/2;
+      dII = I.C1*Math.sqrt(MII*1e6/(I.Fcu*Lrc*1000));
+      rowsD=[["Ultimate moment","M_u.l. = 1.5 M",MUL,"kN.m","p.103"],
+             ["Max stress","F1 = P_u.l./(B_r.c. L_r.c.) + 6 M_u.l./(B_r.c. L_r.c.²)",F1,"kN/m²","p.103"],
+             ["Min stress","F2 = P_u.l./(B_r.c. L_r.c.) - 6 M_u.l./(B_r.c. L_r.c.²)",F2,"kN/m²","p.103"],
+             ["Direction I","Z_I = (L_r.c. - b) / 2",ZI,"m","p.103"],
+             ["Stress at the face","F3 = ((L_r.c. - Z_I)/L_r.c.)(F1 - F2) + F2",F3,"kN/m²","p.103"],
+             ["Average stress","F_Iav = (F1 + F3) / 2",F1av,"kN/m²","p.104"],
+             ["","M_I = (F_Iav x Z_I x B_r.c.) x Z_I / 2",MI,"kN.m","p.104"],
+             ["","d_I = C1 sqrt(M_I x 10^6 / (F_cu x B_r.c.))",dI,"mm","p.104"],
+             ["Direction II","Z_II = (B_r.c. - a) / 2",ZII,"m","p.105"],
+             ["Average stress","F_IIav = (F1 + F2) / 2",F2av,"kN/m²","p.105"],
+             ["","M_II = (F_IIav x Z_II x L_r.c.) x Z_II / 2",MII,"kN.m","p.105"],
+             ["","d_II = C1 sqrt(M_II x 10^6 / (F_cu x L_r.c.))",dII,"mm","p.105"],
+             ["Governing","d = the larger of d_I and d_II",Math.max(dI,dII),"mm","p.105"]];
+      Object.assign(s,{Fact,F1,F2,F3,F1av,F2av,MUL});
+    }
+    const dReq = Math.max(dI,dII);
+    let trc = round50(dReq+COVER), d = trc-COVER;
+
+    // shear
+    let iter=0, hist=[];
+    const shearAt = () => {
+      if(isPM){
+        const lI = ZI - d/2000, lII = ZII - d/2000;
+        const l = Math.max(lI,lII), Q = s.Fact*l*1.0, q = Q*1e3/(1000*d);
+        return {lI,lII,l,Q,q,dir:(lI>=lII?"I":"II")};
+      }
+      const l = ZI - d/2000;
+      const F4 = ((Lrc-l)/Lrc)*(F1-F2) + F2;
+      const Fav = (F1+F4)/2, Q = Fav*l*1.0, q = Q*1e3/(1000*d);
+      return {l,F4,Fav,Q,q,dir:"I"};
+    };
+    let sh = shearAt();
+    while(sh.q>qsu && iter<40){ hist.push([trc,d,sh.l,sh.Q,sh.q]); trc+=100; d=trc-COVER; sh=shearAt(); iter++; }
+    const shearRows = isPM ? [
+        ["Direction I","l_I = Z_I - d/2",sh.lI,"m","p.92"],
+        ["Direction II","l_II = Z_II - d/2",sh.lII,"m","p.92"],
+        ["Critical length","l = the larger of l_I and l_II",sh.l,"m","p.92"],
+        ["Shear force","Q_u = F_act x l x 1.0",sh.Q,"kN","p.92"],
+        ["Actual shear stress","q_u = Q_u x 10^3 / (1000 x d)",sh.q,"N/mm²","p.92"],
+        ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]]
+      : [
+        ["Critical length","l = Z_I - d/2",sh.l,"m","p.106"],
+        ["Stress at the section","F4 = ((L_r.c. - l)/L_r.c.)(F1 - F2) + F2",sh.F4,"kN/m²","p.106"],
+        ["Average stress","F_3av = (F1 + F4) / 2",sh.Fav,"kN/m²","p.106"],
+        ["Shear force","Q_u = F_3av x l x 1.0",sh.Q,"kN","p.106"],
+        ["Actual shear stress","q_u = Q_u x 10^3 / (1000 x d)",sh.q,"N/mm²","p.106"],
+        ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]];
+
+    // punching
+    const sq = Math.sqrt(I.Fcu/GAMMA_C);
+    let punchHist=[], pIter=0;
+    const punchAt = () => {
+      const dm = d/1000, ad = I.a+dm, bd = I.b+dm;
+      const Fp = isPM ? s.Fact : (F1+F2)/2;
+      const Qp = PUL - Fp*ad*bd;
+      const bo = 2*(ad*1000)+2*(bd*1000);
+      const Ap = bo*d;
+      const terms = [0.8*(4*d/bo+0.2)*sq, 0.316*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, 0.316*sq, 1.60];
+      return {ad,bd,Qp,Ap,bo,terms,Fp,qpu:Qp*1e3/Ap,qpcu:Math.min.apply(null,terms)};
+    };
+    let pu = punchAt();
+    while(pu.qpu > pu.qpcu && pIter<40){ punchHist.push([trc,d,pu.qpu,pu.qpcu]); trc+=100; d=trc-COVER; sh=shearAt(); pu=punchAt(); pIter++; }
+    const {ad,bd,Qp,Ap,bo,terms,qpu,qpcu} = pu;
+
+    // steel
+    const AsI = MI*1e6/(I.J*I.Fy*d), AsII = MII*1e6/(I.J*I.Fy*d);
+    const AsI_m = AsI/Brc, AsII_m = AsII/Lrc;
+    const Asmin = Math.max(1.5*d, ASMIN_MIN);
+    const AsdI = Math.max(AsI_m,Asmin), AsdII = Math.max(AsII_m,Asmin);
+    const bars  = I.dia ? fixedBars(AsdI,I.dia)  : barsFor(AsdI);
+    const barsII= I.dia ? fixedBars(AsdII,I.dia) : barsFor(AsdII);
+    const Asd = Math.max(AsdI,AsdII);
+
+    Object.assign(s,{Bpc,Lpc,Brc,Lrc,ZI,ZII,MI,MII,dReq,trc,d,sh,AsI,AsII,AsI_m,AsII_m,Asmin,Asd,bars,barsII,
+      Qp,Ap,qpu,qpcu,terms,bo,ad,bd,hist,punchHist,dI,dII,qu:sh.q});
+    out.s=s;
+    out.steps=[
+      {id:"plan",title:"Footing area",sub: isPM
+        ? "The footing is shifted opposite to the moment so the pressure becomes uniform, then sized for P alone."
+        : "The footing is not shifted: the plan is sized so the maximum pressure equals q_all and the minimum stays above zero.",
+       rows:rows1, kpi:[["B_r.c.",f(Brc,2),"m"],["L_r.c.",f(Lrc,2),"m"],["t_p.c.",f(I.tpc,0),"cm"],["P_u.l.",f(PUL,1),"kN"]]},
+      {id:"depth",title:"Depth from moment",sub:"Two directions, each with its own lever arm on the pressure diagram.",
+       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + 70 mm, rounded up to 50 mm",trc,"mm",isPM?"p.91":"p.105"],
+             ["Effective depth used","d = t_r.c. - 70",d,"mm",isPM?"p.91":"p.105"]])},
+      {id:"shear",title:"Shear check",sub: isPM
+        ? "Critical section at d/2 from the column face, in whichever direction gives the longer arm."
+        : "Critical section at d/2 from the column face; the pressure there is interpolated from the trapezoid.",
+       rows:shearRows, checks:[["Shear",sh.q,qsu,"q_u <= q_su",isPM?"p.92":"p.107"]], hist:hist},
+      {id:"punch",title:"Punching check",sub: isPM
+        ? "Perimeter at d/2 around the column; the pressure is the uniform F_act."
+        : "Perimeter at d/2 around the column; the pressure is the mean of F1 and F2.",
+       rows:[["Pressure used", isPM?"F_act (uniform)":"F_av = (F1 + F2) / 2",pu.Fp,"kN/m²",isPM?"p.93":"p.108"],
+             ["Punching force","Q_p = P_u.l. - F [(a+d)(b+d)]",Qp,"kN",isPM?"p.93":"p.108"],
+             ["a + d",null,ad,"m",isPM?"p.93":"p.108"],["b + d",null,bd,"m",isPM?"p.93":"p.108"],
+             ["Punching area","A_p = [2(a+d) + 2(b+d)] x d",Ap,"mm²",isPM?"p.93":"p.108"],
+             ["Actual stress","q_pu = Q_p x 10^3 / A_p",qpu,"N/mm²",isPM?"p.93":"p.109"],
+             ["Perimeter","b_o = 2(a+d) + 2(b+d)",bo,"mm","p.10"],
+             ["Allowable (1)","0.8 (alpha d / b_o + 0.2) sqrt(F_cu/1.5), alpha = 4",terms[0],"N/mm²","p.10"],
+             ["Allowable (2)","0.316 (0.5 + alpha/b) sqrt(F_cu/1.5)",terms[1],"N/mm²","p.10"],
+             ["Allowable (3)","0.316 sqrt(F_cu/1.5)",terms[2],"N/mm²","p.10"],
+             ["Allowable (4)","1.60",terms[3],"N/mm²","p.10"],
+             ["Governing allowable","q_pcu = least of the four",qpcu,"N/mm²","p.10"]],
+       checks:[["Punching",qpu,qpcu,"q_pu <= q_pcu",isPM?"p.94":"p.109"]], hist2:punchHist},
+      {id:"steel",title:"Reinforcement",sub:"Each direction carries its own moment; the minimum is applied to both.",
+       rows:[["Direction I","A_sI = M_I / (J x F_y x d)",AsI,"mm²",isPM?"p.95":"p.122"],
+             ["","per metre = A_sI / B_r.c.",AsI_m,"mm²/m",isPM?"p.95":"p.122"],
+             ["Direction II","A_sII = M_II / (J x F_y x d)",AsII,"mm²",isPM?"p.96":"p.123"],
+             ["","per metre = A_sII / L_r.c.",AsII_m,"mm²/m",isPM?"p.96":"p.123"],
+             ["Minimum","A_smin = max(1.5 d, 565)",Asmin,"mm²/m","p.15"],
+             ["Direction I bars",bars.n+" Ø"+bars.dia+" / m'  (provided "+f(bars.provided,0)+" mm²/m)",null,null,"app convention"],
+             ["Direction II bars",barsII.n+" Ø"+barsII.dia+" / m'  (provided "+f(barsII.provided,0)+" mm²/m)",null,null,"app convention"]]}
+    ];
+  }
+  if(type==="cr" || type==="ct"){
+    const s={};
+    const isCT = (type==="ct");
+    const R = I.P1w+I.P2w, RUL = 1.5*R, P1UL = 1.5*I.P1w, P2UL = 1.5*I.P2w;
+    const Xr = isCT ? I.P2w*I.S/R : I.P1w*I.S/R;
+    let L, Lrc, Lpc, B1pc=0, B2pc=0, B1rc=0, B2rc=0, Bav=0, rows1=[], Xt=null;
+    if(!isCT){
+      L = up(2*((I.S-Xr)+I.b1/2),0.10);
+      if(I.LrcOv) L = I.LrcOv;
+      Lrc = Lpc = L;
+      let Bpc = up(R/(I.qall*L),0.10);
+      if(I.BpcOv) Bpc = I.BpcOv;
+      const Brc_ = Bpc-2*tpc;
+      Bav = Brc_;
+      rows1=[["Resultant position","X = P_1w x S / R",Xr,"m","p.204"],
+             ["R.C. length","L_r.c. = 2[(S - X) + b_1/2], rounded up",Lrc,"m","p.205"],
+             ["P.C. length","L_p.c. = L_r.c. (no projection past the R.C.)",Lpc,"m","p.205"],
+             ["R.C. width","B_r.c. = B_p.c. - 2 t_p.c.  with  B_p.c. = R_w/(q_all L_p.c.)",Brc_,"m","p.205"]];
+      s.Brc = Brc_;
+    } else {
+      L = I.D + I.S + I.proj;
+      Lrc = Lpc = L;
+      Xt = Xr + I.D;
+      const A = R/I.qall, Sb = 2*A/L;
+      const b2 = Sb*(3*Xt/L - 1), b1 = Sb-b2;
+      if(I.tpc>=20){
+        B1pc=up(b1,0.10); B2pc=up(b2,0.10);
+        B1rc=B1pc-2*tpc; B2rc=B2pc-2*tpc;
+      } else {
+        B1rc=up(b1,0.10); B2rc=up(b2,0.10);
+        B1pc=B1rc+2*tpc; B2pc=B2rc+2*tpc;
+      }
+      Bav = (B1rc+B2rc)/2;
+      rows1=[["Length","L_r.c. = L_p.c. = D + S + projection",Lrc,"m","p.238"],
+             ["Resultant from C_1","X_R = P_2w S / R",Xr,"m","p.238"],
+             ["Resultant from the boundary","X_T = X_R + D",Xt,"m","p.238"],
+             ["Area","A_p.c. = R_w/q_all = L (B_1 + B_2)/2",R/I.qall,"m²","p.239"],
+             ["Wide side","B_1 from  X_T = (L/3)(B_1 + 2 B_2)/(B_1 + B_2)",B1rc,"m (R.C.)","p.239"],
+             ["Narrow side","B_2 from the same pair of equations",B2rc,"m (R.C.)","p.239"],
+             ["Average width","B_av = (B_1r.c. + B_2r.c.)/2",Bav,"m","p.240"]];
+      s.B1rc=B1rc; s.B2rc=B2rc;
+    }
+    const Fact = RUL/(Bav*Lrc);
+    const w = RUL/Lrc;
+    const X0 = P1UL/w;
+    const Msag = P1UL*(X0-I.b1/2) - w*X0*X0/2;
+    const aC = Lrc-(I.b1/2+I.S)-I.b2/2;
+    const Mhog = w*aC*aC/2;
+    const Mmax = Math.max(Msag,Mhog);
+
+    const d0 = I.C1*Math.sqrt(Mmax*1e6/(I.Fcu*Bav*1000));
+    let trc = round50(d0+COVER), d = trc-COVER;
+
+    const dInit = d;
+    const hb = (dd) => {
+      const dm = dd/1000, L1 = I.b1 + dm, L2 = I.b2 + 2*dm;
+      let Bw1=Bav, Bw2=Bav;
+      if(isCT){
+        const Bx = x => B1rc + (B2rc-B1rc)*x/Lrc;
+        Bw1 = (Bx(0)+Bx(L1))/2;
+        const xc2 = I.b1/2+I.S;
+        Bw2 = (Bx(xc2-I.b2/2-d)+Bx(xc2+I.b2/2+d))/2;
+      }
+      const Z1 = (Bw1-I.a1)/2, Z2 = (Bw2-I.a2)/2;
+      const F1a = P1UL/(Bw1*L1), F2a = P2UL/(Bw2*L2);
+      const M1a = F1a*Z1*Z1/2, M2a = F2a*Z2*Z2/2;
+      return {L1,L2,Bw1,Bw2,Z1,Z2,F1a,F2a,M1a,M2a,Mb:Math.max(M1a,M2a)};
+    };
+    const T = hb(dInit);
+    const C1back = dInit/Math.sqrt(T.Mb*1e6/(I.Fcu*1000));
+
+    const qsu = qsuOf(I.Fcu);
+    const shearAt = () => {
+      const x2 = I.b1/2+I.S;
+      const Qs = [w*(I.b1/2), w*I.b1-P1UL, w*(x2-I.b2/2)-P1UL, w*(x2+I.b2/2)-P1UL-P2UL];
+      const Qmax = Math.max.apply(null, Qs.map(Math.abs));
+      const Qcr = Qmax - w*d/2000;
+      return {Qmax, Qcr, q:Qcr*1e3/(Bav*1000*d)};
+    };
+    let sh = shearAt(), hist=[], it=0;
+    while(sh.q>qsu && it<40){ hist.push([trc,d,sh.Qmax,sh.Qcr,sh.q]); trc+=100; d=trc-COVER; sh=shearAt(); it++; }
+
+    const sq = Math.sqrt(I.Fcu/GAMMA_C);
+    const punchAt = () => {
+      const dm=d/1000, ad1=I.a1+dm, bd1=I.b1+dm/2, ad2=I.a2+dm, bd2=I.b2+dm;
+      const Qp1 = P1UL - Fact*ad1*bd1, bo1 = (2*bd1+ad1)*1000, Ap1 = bo1*d;
+      const Qp2 = P2UL - Fact*ad2*bd2, bo2 = (2*ad2+2*bd2)*1000, Ap2 = bo2*d;
+      const t1 = [0.8*(3*d/bo1+0.2)*sq, 0.316*(0.5+Math.min(I.a1,I.b1)/Math.max(I.a1,I.b1))*sq, 0.316*sq, 1.60];
+      const t2 = [0.8*(4*d/bo2+0.2)*sq, 0.316*(0.5+Math.min(I.a2,I.b2)/Math.max(I.a2,I.b2))*sq, 0.316*sq, 1.60];
+      return {ad1,bd1,ad2,bd2,Qp1,Ap1,bo1,Qp2,Ap2,bo2,t1,t2,
+              q1:Qp1*1e3/Ap1, q2:Qp2*1e3/Ap2, a1:Math.min.apply(null,t1), a2:Math.min.apply(null,t2)};
+    };
+    let pu = punchAt(), hist2=[], pit=0;
+    while((pu.q1>pu.a1 || pu.q2>pu.a2) && pit<40){
+      hist2.push([trc,d,Math.max(pu.q1,pu.q2),Math.min(pu.a1,pu.a2)]);
+      trc+=100; d=trc-COVER; sh=shearAt(); pu=punchAt(); pit++;
+    }
+
+    const Asmin = Math.max(1.5*d, ASMIN_MIN);
+    const AsTop = Msag*1e6/(I.J*I.Fy*d)/Bav;
+    const AsBott = Mhog*1e6/(I.J*I.Fy*d)/Bav;
+    const AsT1 = T.M1a*1e6/(I.J*I.Fy*d), AsT2 = T.M2a*1e6/(I.J*I.Fy*d);
+    const AsTopD = Math.max(AsTop,Asmin), AsBottD = Math.max(AsBott,Asmin);
+    const AsTr = Math.max(AsT1,AsT2,Asmin);
+    const barsTop = fixedBars(AsTopD, I.dia||22);
+    const barsBott = fixedBars(AsBottD, I.dia||22);
+    const barsTr = fixedBars(AsTr, I.dia2||18);
+
+    Object.assign(s,{Lrc,Lpc,Bav,Fact,w,X0,Msag,Mhog,Mmax,d0,trc,d,T,sh,pu,Asmin,
+      AsTop,AsBott,AsT1,AsT2,Asd:Math.max(AsTopD,AsBottD),bars:barsTop,barsBott,barsTr,
+      qpu:Math.max(pu.q1,pu.q2), qpcu:Math.min(pu.a1,pu.a2), qu:sh.q, Xt,
+      kpiSum:[[isCT?"B_1r.c. / B_2r.c.":"B_r.c.", isCT?f(B1rc,2)+" / "+f(B2rc,2)+" m":f(Bav,2)+" m"],
+              ["L_r.c.",f(Lrc,2)+" m"],["t_r.c.",f(trc,0)+" mm"],["d",f(d,0)+" mm"]],
+      sumRows:[["Ultimate load R_u.l.",f(RUL,1),"kN"],
+               ["Contact pressure F_act",f(Fact,1),"kN/m²"],
+               ["Design moment M_max",f(Mmax,1),"kN.m"],
+               ["Shear q_u / q_su",f(sh.q,3)+" / "+f(qsu,3),"N/mm²"],
+               ["Punching, column 1",f(pu.q1,3)+" / "+f(pu.a1,3),"N/mm²"],
+               ["Punching, column 2",f(pu.q2,3)+" / "+f(pu.a2,3),"N/mm²"],
+               ["Top steel",barsTop.n+" Ø"+barsTop.dia+" / m'",f(AsTop,0)+" mm²/m"],
+               ["Bottom steel",barsBott.n+" Ø"+barsBott.dia+" / m'",f(AsBott,0)+" mm²/m"],
+               ["Transverse steel",barsTr.n+" Ø"+barsTr.dia+" / m' each",f(Math.max(AsT1,AsT2),0)+" mm²/m"],
+               ["Minimum steel A_s,min",f(Asmin,0),"mm²/m"]],
+      notes: isCT ? ["This type has no worked example anywhere in the notes. The procedure on these screens is the notes' own, but no number here can be checked against a printed example, so treat every value as unverified.",
+                     "The length carries a projection the notes give only as a range, 0.5 to 1.0 m, and never fix. It is an input here."]
+        : ["The notes round L_r.c. = 6.64 up to 6.70 rather than to the nearest 5 cm, which would be 6.65. This app rounds the length up to the next 10 cm and the width up to the next 10 cm, which reproduces 6.70 and 2.40.",
+           "The transverse direction is checked at the depth before the shear increase, as the notes do. They do not re-check it after the depth grows."]});
+    out.s = s;
+    out.steps=[
+      {id:"area",title:"Footing area",sub:isCT
+        ? "Trapezoid at a property line: the length is fixed from the geometry, then the two widths come from the area and the centroid."
+        : "Rectangle at a property line: the length comes from the resultant, the width from the area.",
+       rows:rows1, kpi:[["L_r.c.",f(Lrc,2),"m"],["B_av",f(Bav,2),"m"],["t_p.c.",f(I.tpc,0),"cm"],["R_u.l.",f(RUL,1),"kN"]]},
+      {id:"mom",title:"Design moments",sub:"The footing is taken as a beam of width B_av under the uniform upward pressure, with the two column loads on it.",
+       rows:[["P_1 ultimate","P_1u.l. = 1.5 P_1w",P1UL,"kN","p.206"],
+             ["P_2 ultimate","P_2u.l. = 1.5 P_2w",P2UL,"kN","p.206"],
+             ["Contact pressure","F_act = R_u.l./(B_av L_r.c.)",Fact,"kN/m²","p.206"],
+             ["Line load","w_u.l. = R_u.l./L_r.c.",w,"kN/m","p.206"],
+             ["Zero shear","X_0 = P_1u.l./w_u.l.",X0,"m","p.207"],
+             ["M_max(-ve) at zero shear","M = P_1u.l.(X_0 - b_1/2) - w X_0^2/2",Msag,"kN.m","p.207"],
+             ["Cantilever arm","a = L_r.c. - (b_1/2 + S) - b_2/2",aC,"m","p.207"],
+             ["M_max(+ve) at the far cantilever","M = w a^2/2",Mhog,"kN.m","p.207"],
+             ["Design moment","M_max = the larger of the two",Mmax,"kN.m","p.208"]]},
+      {id:"depth",title:"Depth from the longitudinal moment",sub:"One depth for the whole footing, from the larger of the two moments.",
+       rows:[["Required depth","d = C_1 sqrt(M_max x 10^6/(F_cu B_av))",d0,"mm","p.208"],
+             ["R.C. thickness","t_r.c. = d + 70, rounded up to 50 mm",trc,"mm","p.208"],
+             ["Effective depth","d = t_r.c. - 70",d,"mm","p.208"]]},
+      {id:"trans",title:"Depth in the transverse direction",sub:"Each column is spread across the width as a hidden beam of length L = b + d (one side only at the boundary).",
+       rows:[["Hidden beam 1","L_1 = b_1 + d",T.L1,"m","p.208"],
+             ["","Z_1 = (B_av - a_1)/2",T.Z1,"m","p.208"],
+             ["","F_1act = P_1u.l./(B_av L_1)",T.F1a,"kN/m²","p.209"],
+             ["","M_1act = (F_1act Z_1 x 1.0) Z_1/2",T.M1a,"kN.m/m","p.209"],
+             ["Hidden beam 2","L_2 = b_2 + 2 d",T.L2,"m","p.208"],
+             ["","Z_2 = (B_av - a_2)/2",T.Z2,"m","p.208"],
+             ["","F_2act = P_2u.l./(B_av L_2)",T.F2a,"kN/m²","p.209"],
+             ["","M_2act = (F_2act Z_2 x 1.0) Z_2/2",T.M2a,"kN.m/m","p.209"],
+             ["Read back","C_1 = d / sqrt(M_bigger x 10^6/(F_cu x 1000))",C1back,"-","p.209"]],
+       checks:[["Transverse depth",C1back,3.0,"C_1 >= 3.0 (a small C_1 means the depth is too shallow)","p.209","-","min"]]},
+      {id:"shear",title:"Shear in the long direction",sub:"Critical section at d/2 from the column face where the shear is largest.",
+       rows:[["Largest shear","Q_max at the column faces",sh.Qmax,"kN","p.210"],
+             ["Critical shear","Q_cr = Q_max - w_u.l. (d/2)",sh.Qcr,"kN","p.210"],
+             ["Actual stress","q_u = Q_cr x 10^3/(B_av d)",sh.q,"N/mm²","p.210"],
+             ["Allowable","q_su = 0.16 sqrt(F_cu/1.5)",qsu,"N/mm²","p.9"]],
+       checks:[["Shear",sh.q,qsu,"q_u <= q_su","p.210"]], hist:hist},
+      {id:"punch",title:"Punching, both columns",sub:"The perimeter at the property-line column is cut by the boundary, so it is three-sided.",
+       rows:[["Column 1 force","Q_p1 = P_1u.l. - F_act[(a_1+d)(b_1+d/2)]",pu.Qp1,"kN","p.211"],
+             ["Column 1 area","A_p1 = [2(b_1+d/2) + (a_1+d)] d",pu.Ap1,"mm²","p.211"],
+             ["Column 1 stress","q_pu1 = Q_p1 x 10^3/A_p1",pu.q1,"N/mm²","p.211"],
+             ["Column 1 allowable","least of the four terms, alpha = 3 (edge)",pu.a1,"N/mm²","p.10"],
+             ["Column 2 force","Q_p2 = P_2u.l. - F_act[(a_2+d)(b_2+d)]",pu.Qp2,"kN","p.213"],
+             ["Column 2 area","A_p2 = [2(a_2+d) + 2(b_2+d)] d",pu.Ap2,"mm²","p.213"],
+             ["Column 2 stress","q_pu2 = Q_p2 x 10^3/A_p2",pu.q2,"N/mm²","p.213"],
+             ["Column 2 allowable","least of the four terms, alpha = 4 (interior)",pu.a2,"N/mm²","p.10"]],
+       checks:[["Punching col. 1",pu.q1,pu.a1,"q_pu1 <= q_pcu","p.213"],
+               ["Punching col. 2",pu.q2,pu.a2,"q_pu2 <= q_pcu","p.213"]], hist2:hist2},
+      {id:"steel",title:"Reinforcement",sub:"Longitudinal top and bottom, then the two hidden beams across the width.",
+       rows:[["Top, sagging","A_s,top = M/(J F_y d), per metre = A_s/B_av",AsTop,"mm²/m","p.214"],
+             ["Bottom, hogging","A_s,bott = M/(J F_y d), per metre = A_s/B_av",AsBott,"mm²/m","p.215"],
+             ["Minimum","A_s,min = max(1.5 d, 565.5)",Asmin,"mm²/m","p.15"],
+             ["Top bars",barsTop.n+" Ø"+barsTop.dia+" / m'",null,null,"app convention"],
+             ["Bottom bars",barsBott.n+" Ø"+barsBott.dia+" / m'",null,null,"app convention"],
+             ["Transverse 1","A_s1 = M_1act/(J F_y d)",AsT1,"mm²/m","p.216"],
+             ["Transverse 2","A_s2 = M_2act/(J F_y d)",AsT2,"mm²/m","p.216"],
+             ["Transverse bars",barsTr.n+" Ø"+barsTr.dia+" / m' each",null,null,"app convention"]]}
+    ];
+  }
+
+  if(type==="strap"){
+    const s={};
+    const e = 0.1+0.2*I.S;
+    const R1 = I.P1w*I.S/(I.S-e), R2 = I.P1w+I.P2w-R1;
+    const R1UL=1.5*R1, R2UL=1.5*R2, P1UL=1.5*I.P1w, P2UL=1.5*I.P2w;
+    const L1pc = up(2*(e+I.b1/2),0.10);
+    const B1pc = up(R1/(I.qall*L1pc),0.10);
+    const B1rc = B1pc-2*tpc, L1rc = L1pc;
+    const dl = I.b2-I.a2;
+    const B2s = (-dl+Math.sqrt(dl*dl+4*(R2/I.qall)))/2;
+    const B2pc = up(B2s,0.10), L2pc = B2pc+dl;
+    const B2rc = B2pc-2*tpc, L2rc = L2pc-2*tpc;
+    const X = I.S-(L1pc-I.b1/2)-L2pc/2;
+    const Xmin = Math.min(L1pc/2, L2pc/2);
+    const w1 = R1UL/L1rc, w2 = R2UL/L2rc;
+    const X0 = P1UL/w1;
+    const Mneg = P1UL*(X0-I.b1/2) - w1*X0*X0/2;
+    const Mpos = w2*Math.pow(L2rc/2,2)/2;
+    const Mmax = Math.max(Mneg,Mpos);
+    const b = I.bb;
+    const d0 = I.C1b*Math.sqrt(Mmax*1e6/(I.Fcu*b));
+    const tb = round50(d0+COVER), db = tb-COVER;
+    const Qm1 = P1UL - w1*I.b1, Qm2 = R1UL-P1UL + w2*(L2rc/2-I.b2/2);
+    const Qcr1 = Qm1 - w1*db/2000, Qcr2 = Qm2 - w2*db/2000;
+    const Qcr = Math.max(Qcr1,Qcr2);
+    const qU = Qcr*1e3/(b*db);
+    const qcu = 0.24*Math.sqrt(I.Fcu/GAMMA_C), qumax = 0.70*Math.sqrt(I.Fcu/GAMMA_C);
+    const AsTop = Mneg*1e6/(I.Jb*I.Fy*db);
+    const AsBott0 = Mpos*1e6/(I.J*I.Fy*db);
+    const muTerm = I.mu/100*b*db, thinT = 1.3*AsBott0, third = 0.15/100*b*db;
+    const AsMinB = Math.max(Math.min(muTerm,thinT), third);
+    const AsBott = Math.max(AsBott0, AsMinB);
+    const barsTop = fixedBars(AsTop, 22), barsBott = fixedBars(AsBott, 22);
+    const F1act = R1UL/(B1rc*L1rc);
+    const Z1 = (B1rc - b/1000)/2;
+    const M1 = F1act*Z1*L1rc*Z1/2;
+    const d1req = I.C1*Math.sqrt(M1*1e6/(I.Fcu*L1rc*1000));
+    const t1 = I.t1, d1 = t1-COVER;
+    const l1 = Z1-d1/2000, Qu1 = F1act*l1, qu1 = Qu1*1e3/(1000*d1);
+    const As1 = M1*1e6/(I.J*I.Fy*d1)/L1rc, Asmin1 = Math.max(1.5*d1, ASMIN_MIN);
+    const bars1 = fixedBars(Math.max(As1,Asmin1), 12);
+    const F2act = R2UL/(B2rc*L2rc);
+    const Z2 = (B2rc - b/1000)/2;
+    const M2 = F2act*Z2*L2rc*Z2/2;
+    const d2req = I.C1*Math.sqrt(M2*1e6/(I.Fcu*L2rc*1000));
+    const t2 = round50(d2req+COVER), d2 = t2-COVER;
+    const l2 = Z2-d2/2000, Qu2 = F2act*l2, qu2 = Qu2*1e3/(1000*d2);
+    const As2 = M2*1e6/(I.J*I.Fy*d2)/L2rc, Asmin2 = Math.max(1.5*d2, ASMIN_MIN);
+    const bars2 = fixedBars(Math.max(As2,Asmin2), 16);
+    const qsu = qsuOf(I.Fcu);
+
+    Object.assign(s,{e,R1,R2,L1pc,B1pc,B1rc,L1rc,B2pc,L2pc,B2rc,L2rc,X,Xmin,w1,w2,X0,Mneg,Mpos,Mmax,
+      b,tb,db,Qm1,Qm2,Qcr1,Qcr2,Qcr,qU,qcu,qumax,AsTop,AsBott0,muTerm,thinT,third,AsMinB,AsBott,
+      bars:barsTop,barsBott,Fact:F1act,trc:tb,d:db,Asd:AsTop,Asmin:AsMinB,
+      F1act,Z1,M1,d1req,t1,d1,l1,Qu1,qu1,As1,Asmin1,bars1,F2act,Z2,M2,d2req,t2,d2,l2,Qu2,qu2,As2,Asmin2,bars2,
+      qpu:Math.max(qu1,qu2), qpcu:qsu, qu:qU,
+      kpiSum:[["Beam b x t",f(b,0)+" x "+f(tb,0)+" mm"],["d",f(db,0)+" mm"],
+              ["Top steel",barsTop.n+" Ø"+barsTop.dia],["Bottom steel",barsBott.n+" Ø"+barsBott.dia]],
+      sumRows:[["Reactions R_1 / R_2",f(R1,1)+" / "+f(R2,1),"kN"],
+               ["Footing F_1",f(L1rc,2)+" x "+f(B1rc,2),"m R.C."],
+               ["Footing F_2",f(L2rc,2)+" x "+f(B2rc,2),"m R.C."],
+               ["Clear distance X",f(X,3),"m"],
+               ["Design moment M_max",f(Mmax,1),"kN.m"],
+               ["Beam shear q_U / q_cu",f(qU,3)+" / "+f(qcu,3),"N/mm²"],
+               ["Top steel A_s,top",f(AsTop,0),"mm²"],
+               ["Bottom steel A_s,bott",f(AsBott,0),"mm²"],
+               ["F_1 thickness / steel",f(t1,0)+" mm, "+bars1.n+" Ø"+bars1.dia+" / m'",f(Asmin1,0)+" mm²/m min"],
+               ["F_2 thickness / steel",f(t2,0)+" mm, "+bars2.n+" Ø"+bars2.dia+" / m'",f(As2,0)+" mm²/m"]],
+      notes:["F_1 thickness is not produced by any printed rule: the notes compute d = 137.4 mm from the moment and then take d = 330 mm without saying why. The thickness is an input here, set to the notes' 400 mm.",
+             "M_max(+ve) has no printed formula. The notes read 957.6 kN.m off the drawn B.M.D.; the closed form used here is w_2 (L_2r.c./2)²/2, which reproduces it.",
+             "The notes' minimum-steel term (0.225 + sqrt(F_cu/F_y)) b d prints as 3128.1 mm², which the printed formula does not reproduce. The coefficient is an input here, set to 0.3125 % so the notes' own bars come out.",
+             "The notes print q_u = 0.666 against q_su = 0.653 on F_2 and still write safe. This app shows the comparison and marks it unsafe."]});
+    out.s = s;
+    out.steps=[
+      {id:"react",title:"Footing reactions",sub:"The beam line is eccentric by e from the property-line column, so the two reactions come from statics about that line.",
+       rows:[["Eccentricity","e = 0.1 + 0.2 S",e,"m","p.172"],
+             ["Reaction 1","R_1 = P_1w S/(S - e)",R1,"kN","p.172"],
+             ["Reaction 2","R_2 = P_1w + P_2w - R_1",R2,"kN","p.174"]],
+       kpi:[["R_1",f(R1,1),"kN"],["R_2",f(R2,1),"kN"],["e",f(e,2),"m"],["S",f(I.S,2),"m"]]},
+      {id:"f1",title:"Footing F_1 plan",sub:"F_1 sits on the boundary, so its long side is fixed by the eccentricity and the area gives the width.",
+       rows:[["P.C. length","L_1p.c. = 2(e + b_1/2)",L1pc,"m","p.175"],
+             ["P.C. width","B_1p.c. = R_1/(q_all L_1p.c.), rounded up",B1pc,"m","p.175"],
+             ["R.C. width","B_1r.c. = B_1p.c. - 2 t_p.c.",B1rc,"m","p.175"],
+             ["R.C. length","L_1r.c. = L_1p.c.",L1rc,"m","p.175"]]},
+      {id:"f2",title:"Footing F_2 plan",sub:"F_2 is eccentric to its column by (b - a)/2, so the two plan dimensions differ by that amount.",
+       rows:[["Difference","L_2 - B_2 = b_2 - a_2",dl,"m","p.176"],
+             ["P.C. width","B_2p.c. from A_p.c. = R_2/q_all = B_2 L_2, rounded up",B2pc,"m","p.176"],
+             ["P.C. length","L_2p.c. = B_2p.c. + (b_2 - a_2)",L2pc,"m","p.176"],
+             ["R.C. width","B_2r.c. = B_2p.c. - 2 t_p.c.",B2rc,"m","p.176"],
+             ["R.C. length","L_2r.c. = L_2p.c. - 2 t_p.c.",L2rc,"m","p.176"]]},
+      {id:"valid",title:"Validity check",sub:"The two footings must clear each other and be far enough apart for the strap beam to work.",
+       rows:[["Clear distance","X = S - (L_1p.c. - b_1/2) - L_2p.c./2",X,"m","p.177"],
+             ["Requirement","X >= the smaller of L_1/2 and L_2/2",Xmin,"m","p.177"]],
+       checks:[["Strap beam",X,Xmin,"X >= min(L_1/2, L_2/2)","p.177","m","min"]]},
+      {id:"mom",title:"Beam line loads and moments",sub:"Each footing hands its reaction to the beam as a uniform load over its own length.",
+       rows:[["Load under F_1","w_1 = R_1u.l./L_1r.c.",w1,"kN/m","p.178"],
+             ["Load under F_2","w_2 = R_2u.l./L_2r.c.",w2,"kN/m","p.178"],
+             ["Zero shear","X_0 = P_1u.l./w_1",X0,"m","p.195"],
+             ["M_max(-ve)","M_max(-ve) = P_1u.l.(X_0 - b_1/2) - w_1 X_0^2/2",Mneg,"kN.m","p.195"],
+             ["M_max(+ve)","M_max(+ve) = w_2 (L_2r.c./2)^2/2",Mpos,"kN.m","p.195"],
+             ["Design moment","M_max = the larger of the two",Mmax,"kN.m","p.195"]]},
+      {id:"beam",title:"Beam section",sub:"Width chosen, depth from the larger moment.",
+       rows:[["Width","b chosen (not equal to the column widths)",b,"mm","p.180"],
+             ["Required depth","d = C_1 sqrt(M_max x 10^6/(F_cu b))",d0,"mm","p.180"],
+             ["Beam depth","t = d + 70, rounded up to 50 mm",tb,"mm","p.180"],
+             ["Effective depth","d = t - 70",db,"mm","p.180"]]},
+      {id:"shear",title:"Beam shear and stirrups",sub:"Critical section at d/2 from each column face; the larger of the two critical shears is compared with the concrete strength.",
+       rows:[["Shear at C_1","Q = P_1u.l. - w_1 b_1",Qm1,"kN","p.196"],
+             ["Critical, C_1 side","Q_cr = Q - w_1 (d/2)",Qcr1,"kN","p.196"],
+             ["Shear at C_2","Q = R_1u.l. - P_1u.l. + w_2 (L_2r.c./2 - b_2/2)",Qm2,"kN","p.196"],
+             ["Critical, C_2 side","Q_cr = Q - w_2 (d/2)",Qcr2,"kN","p.196"],
+             ["Actual stress","q_U = Q_cr/(b d)  (larger of the two)",qU,"N/mm²","p.196"],
+             ["Concrete strength","q_cu = 0.24 sqrt(F_cu/1.5)",qcu,"N/mm²","p.196"],
+             ["Upper limit","q_umax = 0.70 sqrt(F_cu/1.5)",qumax,"N/mm²","p.196"],
+             ["Stirrups","q_U < q_cu  ->  minimum stirrups 5 Ø10/m",null,null,"p.196"]],
+       checks:[["Stirrups",qU,qcu,"q_U < q_cu  ->  minimum stirrups","p.196"]]},
+      {id:"steel",title:"Beam longitudinal steel",sub:"Top at the property-line column, bottom at the interior column, each with the minimum-steel check.",
+       rows:[["Top, section 1","A_s,top = M_max(-ve) x 10^6/(J F_y d)",AsTop,"mm²","p.197"],
+             ["Top bars",barsTop.n+" Ø"+barsTop.dia,null,null,"p.197"],
+             ["Minimum term 1","(0.225 + sqrt(F_cu/F_y)) b d, as printed by the notes",muTerm,"mm²","p.197"],
+             ["Minimum term 2","1.3 A_s,req",thinT,"mm²","p.197"],
+             ["Minimum term 3","(0.15/100) b d",third,"mm²","p.197"],
+             ["Adopted minimum","the smaller of terms 1 and 2, but not below term 3",AsMinB,"mm²","p.197"],
+             ["Bottom, section 2","A_s,bott = M_max(+ve) x 10^6/(J F_y d)",AsBott0,"mm²","p.197"],
+             ["Bottom, after minimum","A_s,bott adopted",AsBott,"mm²","p.197"],
+             ["Bottom bars",barsBott.n+" Ø"+barsBott.dia,null,null,"p.197"]]},
+      {id:"foot1",title:"Footing F_1 as a strip",sub:"Cantilever across the width from the beam face; the strip is the full length of the footing.",
+       rows:[["Soil pressure","F_1act = R_1u.l./(B_1r.c. L_1r.c.)",F1act,"kN/m²","p.198"],
+             ["Projection","Z_1 = (B_1r.c. - b)/2",Z1,"m","p.198"],
+             ["Moment","M_1 = (F_1act Z_1 L_1r.c.) Z_1/2",M1,"kN.m","p.198"],
+             ["Depth required","d = C_1 sqrt(M_1 x 10^6/(F_cu L_1r.c.))",d1req,"mm","p.198"],
+             ["Adopted thickness","t_1 entered by the designer",t1,"mm","p.198"],
+             ["Effective depth","d_1 = t_1 - 70",d1,"mm","p.198"],
+             ["Shear","q_u = F_1act (Z_1 - d/2) x 10^3/(1000 d)",qu1,"N/mm²","p.199"],
+             ["Steel","A_s = M_1 x 10^6/(J F_y d), per metre",As1,"mm²/m","p.200"],
+             ["Minimum","max(1.5 d, 565.5)",Asmin1,"mm²/m","p.15"],
+             ["Bars",bars1.n+" Ø"+bars1.dia+" / m'",null,null,"p.200"]],
+       checks:[["Shear",qu1,qsu,"q_u <= q_su","p.199"]]},
+      {id:"foot2",title:"Footing F_2 as a strip",sub:"Same calculation on the larger footing.",
+       rows:[["Soil pressure","F_2act = R_2u.l./(B_2r.c. L_2r.c.)",F2act,"kN/m²","p.201"],
+             ["Projection","Z_2 = (B_2r.c. - b)/2",Z2,"m","p.201"],
+             ["Moment","M_2 = (F_2act Z_2 L_2r.c.) Z_2/2",M2,"kN.m","p.201"],
+             ["Required depth","d = C_1 sqrt(M_2 x 10^6/(F_cu L_2r.c.))",d2req,"mm","p.201"],
+             ["Adopted thickness","t_2 = d + 70, rounded up to 50 mm",t2,"mm","p.201"],
+             ["Effective depth","d_2 = t_2 - 70",d2,"mm","p.201"],
+             ["Shear","q_u = F_2act (Z_2 - d/2) x 10^3/(1000 d)",qu2,"N/mm²","p.201"],
+             ["Steel","A_s = M_2 x 10^6/(J F_y d), per metre",As2,"mm²/m","p.201"],
+             ["Minimum","max(1.5 d, 565.5)",Asmin2,"mm²/m","p.15"],
+             ["Bars",bars2.n+" Ø"+bars2.dia+" / m'",null,null,"p.201"]],
+       checks:[["Shear",qu2,qsu,"q_u <= q_su","p.201"]]}
+    ];
+  }
+
   return out;
 }
 
@@ -281,13 +899,13 @@ function inputEls(){
   for(const fld of FIELDS[state.type]){
     const id="in_"+fld.k;
     box.insertAdjacentHTML("beforeend",
-      '<label for="'+id+'">'+fld.label+'</label><input id="'+id+'" data-k="'+fld.k+'" type="number" step="any" value="'+fld.v+'">');
+      '<label for="'+id+'">'+H(fld.label)+'</label><input id="'+id+'" data-k="'+fld.k+'" type="number" step="any" value="'+fld.v+'">');
   }
   box.insertAdjacentHTML("beforeend",
-    '<label for="in_dia">Bar diameter (12,16,18,20,22,25 mm)</label><select id="in_dia" data-k="dia"><option value="auto">auto (smallest that fits 5-10 bars/m)</option><option>12</option><option>16</option><option>18</option><option>20</option><option>22</option><option>25</option></select>');
+    '<label for="in_dia">'+(state.type==="cr"||state.type==="ct"?"Longitudinal bar diameter":"Bar diameter")+' (12,16,18,20,22,25 mm)</label><select id="in_dia" data-k="dia"><option value="auto">auto (smallest that fits 5-10 bars/m)</option><option>12</option><option>16</option><option>18</option><option>20</option><option>22</option><option>25</option></select>');
   box.insertAdjacentHTML("beforeend",
-    '<div class="grid2"><div><label for="in_BpcOv">B_p.c. override (m)</label><input id="in_BpcOv" data-k="BpcOv" type="number" step="any" placeholder="computed"></div>'+
-    '<div><label for="in_LpcOv">L_p.c. override (m)</label><input id="in_LpcOv" data-k="LpcOv" type="number" step="any" placeholder="computed"></div></div>');
+    '<div class="grid2"><div><label for="in_BpcOv">'+H("B_p.c.")+' override (m)</label><input id="in_BpcOv" data-k="BpcOv" type="number" step="any" placeholder="computed"></div>'+
+    '<div><label for="in_LpcOv">'+H("L_p.c.")+' override (m)</label><input id="in_LpcOv" data-k="LpcOv" type="number" step="any" placeholder="computed"></div></div>');
 }
 
 function readInputs(){
@@ -300,31 +918,46 @@ function readInputs(){
 
 function summaryHTML(res){
   const s=res.s, t=state.type, isStrip=t==="strip";
+  if(s.sumRows){
+    return '<div class="card"><h3>Summary</h3><div class="sub">'+TYPES[t].name+'</div>'+
+      '<div class="kpi">'+s.kpiSum.map(k=>'<div><b>'+k[1]+'</b><small>'+H(k[0])+'</small></div>').join("")+'</div>'+
+      '<table><tbody>'+s.sumRows.map(r=>'<tr><td>'+H(r[0])+'</td><td class="num">'+r[1]+'</td><td>'+H(r[2])+'</td></tr>').join("")+'</tbody></table>'+
+      (s.notes&&s.notes.length? s.notes.map(n=>'<div class="flag">'+H(n)+'</div>').join("") : '')+
+      '<div class="foot"><button id="prev">Back</button></div></div>';
+  }
+  const I0 = state.inputs || {};
+  const Lp = s.Lpc||s.Bpc, Bp = s.Bpc, Lr = s.Lrc||s.Brc, Br = s.Brc;
+  const X0=40, Y0=40, W=340, HH=220, sx=W/Lp, sy=HH/Bp;
+  const rx = X0+(Lp-Lr)/2*sx, ry = Y0+(Bp-Br)/2*sy, rw = Lr*sx, rh = Br*sy;
+  const colw = Math.min((I0.b||0.5)*sx, rw), colh = Math.min((I0.a||0.5)*sy, rh);
+  const cxc = X0 + (Lp/2 + (s.ex||0))*sx, cyc = Y0 + (Bp/2 + (s.ey||0))*sy;
   const plan='<svg viewBox="0 0 420 300" width="420">'+
-    '<rect x="40" y="40" width="340" height="220" fill="#eef2f7" stroke="#9aa7b6"/>'+
-    '<rect x="70" y="70" width="280" height="160" fill="#dce7f5" stroke="#0b5cad"/>'+
-    '<rect x="170" y="125" width="80" height="50" fill="#9fb3c8" stroke="#0e1b2a"/>'+
+    '<rect x="'+X0+'" y="'+Y0+'" width="'+W+'" height="'+HH+'" fill="#eef2f7" stroke="#9aa7b6"/>'+
+    '<rect x="'+rx.toFixed(1)+'" y="'+ry.toFixed(1)+'" width="'+rw.toFixed(1)+'" height="'+rh.toFixed(1)+'" fill="#dce7f5" stroke="#0b5cad"/>'+
+    '<rect x="'+(cxc-colw/2).toFixed(1)+'" y="'+(cyc-colh/2).toFixed(1)+'" width="'+colw.toFixed(1)+'" height="'+colh.toFixed(1)+'" fill="#9fb3c8" stroke="#0e1b2a"/>'+
     '<text x="52" y="34" font-size="11" fill="#5b6472">P.C. outline</text>'+
-    '<text x="76" y="66" font-size="11" fill="#0b5cad">R.C. footing</text>'+
-    '<text x="176" y="120" font-size="10" fill="#0e1b2a">column</text>'+
-    '<text x="60" y="285" font-size="11" fill="#12161c">B_p.c. = '+f(s.Bpc,2)+' m  ·  B_r.c. = '+f(s.Brc,2)+' m</text>'+
+    '<text x="'+(rx+4).toFixed(1)+'" y="'+(ry-6).toFixed(1)+'" font-size="11" fill="#0b5cad">R.C. footing</text>'+
+    '<text x="'+(cxc-colw/2).toFixed(1)+'" y="'+(cyc-colh/2-5).toFixed(1)+'" font-size="10" fill="#0e1b2a">column</text>'+
+    (s.ex?'<text x="'+(cxc+colw/2+4).toFixed(1)+'" y="'+(cyc+3).toFixed(1)+'" font-size="10" fill="#b3261e">e x '+f(s.ex,2)+' m</text>':'')+
+    (s.ey?'<text x="'+(cxc+3).toFixed(1)+'" y="'+(cyc+colh/2+13).toFixed(1)+'" font-size="10" fill="#b3261e">e y '+f(s.ey,2)+' m</text>':'')+
+    '<text x="60" y="285" font-size="11" fill="#12161c">B p.c. = '+f(s.Bpc,2)+' m  ·  B r.c. = '+f(s.Brc,2)+' m'+(s.Lrc?'  ·  L r.c. = '+f(s.Lrc,2)+' m':'')+'</text>'+
     '</svg>';
   const q = (s.qu!==undefined? s.qu : s.sh.q);
   return '<div class="card"><h3>Summary</h3><div class="sub">'+TYPES[t].name+'</div>'+
     '<div class="kpi">'+
-      '<div><b>'+f(s.Brc,2)+' m</b><small>R.C. width</small></div>'+
-      '<div><b>'+f(s.trc,0)+' mm</b><small>R.C. thickness</small></div>'+
+      '<div><b>'+f(s.Brc,2)+' m</b><small>'+H("B_r.c.")+'</small></div>'+
+      '<div><b>'+f(s.trc,0)+' mm</b><small>'+H("t_r.c.")+'</small></div>'+
       '<div><b>'+f(s.d,0)+' mm</b><small>effective depth d</small></div>'+
-      '<div><b>'+s.bars.n+' Ø'+s.bars.dia+'/m</b><small>main steel</small></div>'+
+      '<div><b>'+s.bars.n+' Ø'+s.bars.dia+(s.barsII?' / '+s.barsII.n+' Ø'+s.barsII.dia:'')+'</b><small>'+(s.barsII?'steel dir. I / dir. II':'main steel')+'</small></div>'+
     '</div>'+ plan +
     '<table><tbody>'+
-      '<tr><td>Ultimate load P_u.l.</td><td class="num">'+f(res.PUL,1)+'</td><td>kN'+(isStrip?"/m":"")+'</td></tr>'+
-      '<tr><td>Contact pressure F_act</td><td class="num">'+f(s.Fact,1)+'</td><td>kN/m²</td></tr>'+
-      '<tr><td>Shear q_u / q_su</td><td class="num">'+f(q,3)+' / '+f(res.qsu,3)+'</td><td>N/mm²</td></tr>'+
-      (s.qpu!==undefined?'<tr><td>Punching q_pu / q_pcu</td><td class="num">'+f(s.qpu,3)+' / '+f(s.qpcu,3)+'</td><td>N/mm²</td></tr>':'')+
+      '<tr><td>'+H("Ultimate load P_u.l.")+'</td><td class="num">'+f(res.PUL,1)+'</td><td>kN'+(isStrip?"/m":"")+'</td></tr>'+
+      '<tr><td>'+H("Contact pressure F_act")+'</td><td class="num">'+f(s.Fact,1)+'</td><td>kN/m²</td></tr>'+
+      '<tr><td>'+H("Shear q_u / q_su")+'</td><td class="num">'+f(q,3)+' / '+f(res.qsu,3)+'</td><td>N/mm²</td></tr>'+
+      (s.qpu!==undefined?'<tr><td>'+H("Punching q_pu / q_pcu")+'</td><td class="num">'+f(s.qpu,3)+' / '+f(s.qpcu,3)+'</td><td>N/mm²</td></tr>':'')+
       '<tr><td>Steel required</td><td class="num">'+f(s.Asd,0)+'</td><td>mm²/m</td></tr>'+
-      '<tr><td>Bar arrangement</td><td class="num">'+s.bars.n+' Ø'+s.bars.dia+'</td><td>per metre</td></tr>'+
-      '<tr><td>Minimum steel A_smin</td><td class="num">'+f(s.Asmin,0)+'</td><td>mm²/m</td></tr>'+
+      '<tr><td>Bar arrangement</td><td class="num">'+s.bars.n+' Ø'+s.bars.dia+(s.barsII?' / '+s.barsII.n+' Ø'+s.barsII.dia:'')+'</td><td>per metre</td></tr>'+
+      '<tr><td>'+H("Minimum steel A_s,min")+'</td><td class="num">'+f(s.Asmin,0)+'</td><td>mm²/m</td></tr>'+
     '</tbody></table>'+
     '<div class="flag">Deliberately not in V1: combined footings, property-line footings, strap beams, rafts, pile caps and deep foundations. Development length, bond, hook and lap checks are not in the notes and are not computed here.</div>'+
     '<div class="foot"><button id="prev">Back</button></div></div>';
@@ -334,7 +967,7 @@ function render(){
   const res=state.res; if(!res) return;
   const names=res.steps.map(x=>x.title);
   $("#steps").innerHTML=names.map((n,i)=>
-    '<button data-i="'+i+'" aria-current="'+(i===state.step)+'">'+(i+1)+'. '+n+'</button>').join("")+
+    '<button data-i="'+i+'" aria-current="'+(i===state.step)+'">'+(i+1)+'. '+H(n)+'</button>').join("")+
     '<button data-i="'+names.length+'" aria-current="'+(state.step===names.length)+'">Summary</button>';
   const host=$("#screen");
   if(state.view==="all" && !state.busy){
@@ -347,27 +980,27 @@ function render(){
   }
   if(state.step>=names.length){ host.innerHTML=summaryHTML(res); return; }
   const st=res.steps[state.step];
-  let h='<div class="card"><h3>'+(state.step+1)+'. '+st.title+'</h3><div class="sub">'+st.sub+'</div>';
-  if(st.kpi) h+='<div class="kpi">'+st.kpi.map(k=>'<div><b>'+k[1]+'</b><small>'+k[0]+' · '+k[2]+'</small></div>').join("")+'</div>';
+  let h='<div class="card"><h3>'+(state.step+1)+'. '+H(st.title)+'</h3><div class="sub">'+H(st.sub)+'</div>';
+  if(st.kpi) h+='<div class="kpi">'+st.kpi.map(k=>'<div><b>'+k[1]+'</b><small>'+H(k[0])+' · '+H(k[2])+'</small></div>').join("")+'</div>';
   h+='<table><thead><tr><th>Step</th><th>Formula</th><th class="num">Value</th><th>Unit</th></tr></thead><tbody>';
   for(const r of st.rows){
     const what=r[0],formula=r[1],val=r[2],unit=r[3],ref=r[4];
-    h+='<tr><td>'+(what||"")+'</td><td>'+(formula?'<code>'+formula+'</code>':"")+'</td>'+
+    h+='<tr><td>'+H(what||"")+'</td><td>'+(formula?'<code>'+H(formula)+'</code>':"")+'</td>'+
         '<td class="num">'+(val===null||val===undefined?"":f(val, Math.abs(val)<1?3:2))+'</td>'+
-        '<td>'+(unit||"")+'</td></tr>';
+        '<td>'+H(unit||"")+'</td></tr>';
   }
   h+='</tbody></table>';
   if(st.checks) for(const c of st.checks){
-    const pass=c[1]<=c[2];
-    h+='<div class="flag"><b>'+c[0]+':</b> '+c[3]+' → <span class="pill '+(pass?"ok":"bad")+'">'+(pass?"SAFE":"UNSAFE")+'</span>'+
-       '&nbsp; actual '+f(c[1],3)+' vs allowable '+f(c[2],3)+' N/mm²</div>';
+    const pass=(c[6]==="min") ? c[1]>=c[2] : c[1]<=c[2];
+    h+='<div class="flag"><b>'+H(c[0])+':</b> '+H(c[3])+' → <span class="pill '+(pass?"ok":"bad")+'">'+(pass?"SAFE":"UNSAFE")+'</span>'+
+       '&nbsp; actual '+f(c[1],3)+' vs allowable '+f(c[2],3)+' '+(c[5]||"N/mm²")+'</div>';
   }
   if(st.hist && st.hist.length) h+='<div class="flag"><b>Depth increased</b> because the shear check failed: the method raises t_r.c. by 100 mm and rechecks. '+
-    st.hist.map(x=>'t_r.c. '+f(x[0],0)+' mm → q_u '+f(x[4],3)).join(' · ')+'</div>';
+    st.hist.map(x=>H("t_r.c.")+' '+f(x[0],0)+' mm → '+H("q_u")+' '+f(x[4],3)).join(' · ')+'</div>';
   if(st.hist2 && st.hist2.length) h+='<div class="flag"><b>Depth increased</b> because the punching check failed: the method takes t_r.c. up by 100 mm and rechecks. '+
-    st.hist2.map(x=>'t_r.c. '+f(x[0],0)+' mm → q_pu '+f(x[2],3)+' &gt; q_pcu '+f(x[3],3)).join(' · ')+'</div>';
-  if(st.id==="shear") h+='<div class="flag"><b>Known inconsistency in the method:</b> the recheck step is written as l = Z - d, while the worked examples recheck with l = Z - d/2. This app follows the worked examples and flags it here rather than silently choosing.</div>';
-  if(st.id==="steel") h+='<div class="flag"><b>Bar selection is an app convention.</b> The method goes straight from A_s to an arrangement and states no selection rule; the limits of Ø12 minimum and 5 to 10 bars per metre are applied here.</div>';
+    st.hist2.map(x=>H("t_r.c.")+' '+f(x[0],0)+' mm → '+H("q_pu")+' '+f(x[2],3)+' &gt; '+H("q_pcu")+' '+f(x[3],3)).join(' · ')+'</div>';
+  if(st.id==="shear" && (state.type==="strip"||state.type==="square"||state.type==="rect")) h+='<div class="flag"><b>Known inconsistency in the method:</b> the recheck step is written as l = Z - d, while the worked examples recheck with l = Z - d/2. This app follows the worked examples and flags it here rather than silently choosing.</div>';
+  if(st.id==="steel") h+='<div class="flag"><b>Bar selection is an app convention.</b> '+H("The method goes straight from A_s to an arrangement and states no selection rule; the limits of Ø12 minimum and 5 to 10 bars per metre are applied here.")+'</div>';
   h+='<div class="foot"><button '+(state.step===0?"disabled":"")+' id="prev">Back</button>'+
      '<button class="primary" id="next">'+(state.step===names.length-1?"Summary":"Next")+'</button></div></div>';
   host.innerHTML=h;
