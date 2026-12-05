@@ -2,6 +2,211 @@
 // Every formula and rule below is taken from Eng. Yasser El-Leathy, "Shallow Foundations"
 // course notes. Page references are the printed page numbers of those notes.
 
+
+// ---------------------------------------------------------------------------
+// Unit systems. The computation always runs in the internal system the notes
+// use (kN, m for plan dims, mm for thicknesses, N/mm2 for stresses, kN.m for
+// moments, mm2/m for steel). Everything the user sees is converted at the
+// boundary, and the unit constants inside the formulas are derived here rather
+// than copied, so the same equations hold in every system.
+// ---------------------------------------------------------------------------
+const SYSTEMS = [
+  {id:"lb-in-F",   f:"lb",   l:"in", t:"F"},
+  {id:"lb-ft-F",   f:"lb",   l:"ft", t:"F"},
+  {id:"Kip-in-F",  f:"Kip",  l:"in", t:"F"},
+  {id:"Kip-ft-F",  f:"Kip",  l:"ft", t:"F"},
+  {id:"kN-mm-C",   f:"kN",   l:"mm", t:"C"},
+  {id:"kN-m-C",    f:"kN",   l:"m",  t:"C"},
+  {id:"Kgf-mm-C",  f:"Kgf",  l:"mm", t:"C"},
+  {id:"Kgf-m-C",   f:"Kgf",  l:"m",  t:"C"},
+  {id:"N-mm-C",    f:"N",    l:"mm", t:"C"},
+  {id:"N-m-C",     f:"N",    l:"m",  t:"C"},
+  {id:"Tonf-mm-C", f:"Tonf", l:"mm", t:"C"},
+  {id:"Tonf-m-C",  f:"Tonf", l:"m",  t:"C"},
+  {id:"kN-cm-C",   f:"kN",   l:"cm", t:"C"},
+  {id:"Kgf-cm-C",  f:"Kgf",  l:"cm", t:"C"},
+  {id:"N-cm-C",    f:"N",    l:"cm", t:"C"},
+  {id:"Tonf-cm-C", f:"Tonf", l:"cm", t:"C"}
+];
+const FORCE_KN = {lb:0.0044482216152605, Kip:4.4482216152605, kN:1, Kgf:0.00980665, N:0.001, Tonf:9.80665};
+const LEN_MM   = {in:25.4, ft:304.8, mm:1, cm:10, m:1000};
+
+// One unit context per system: every scale below is "how many internal units
+// one displayed unit is worth", so display = internal / scale.
+function unitCtx(sy){
+  const fF = FORCE_KN[sy.f], Lmm = LEN_MM[sy.l], fL = Lmm/1000;
+  const metric = (sy.f!=="lb" && sy.f!=="Kip");
+  // per-unit-width convention: metric work is per metre, imperial per foot
+  const wmm = metric ? 1000 : 304.8;
+  const wDisp = wmm/Lmm;                                   // width in display length units
+  const uA = metric ? {mm2:1, name:"mm²/m"} : {mm2:645.16, name:"in²/ft"};
+  const kStress = fF/(fL*fL*1000);                         // MPa per displayed stress unit
+  const kMoment = fF*fL;                                   // kN.m per displayed moment unit
+  const kForce  = fF;                                      // kN per displayed force unit
+  const kLen    = fL;                                      // m per displayed length unit
+  const kArea   = fL*fL;                                   // m² per displayed area unit
+  const kLine   = fF/(wmm/1000);                           // kN/m per displayed line-load unit
+  const kSteel  = (1000*uA.mm2)/wmm;                       // mm²/m per displayed steel-area unit
+  const c = {
+    sys:sy, metric, wmm, wDisp, uA, fF, Lmm, fL,
+    kStress, kMoment, kForce, kLen, kArea, kLine, kSteel,
+    stressU: sy.f+"/"+sy.l+"²",
+    momentU: sy.f+"·"+sy.l,
+    forceU : sy.f,
+    lenU   : sy.l,
+    areaU  : sy.l+"²",
+    lineU  : sy.f+(metric?"/m":"/ft"),
+    steelU : uA.name,
+    // formula constants, derived per system
+    kM : 1,                                                // d = C1 sqrt(M kM /(Fcu b))
+    kQ : fF*wDisp/(Lmm*kStress),                           // q = Q kQ /(w d)
+    kAs: kMoment*1e6/(kStress*Lmm*uA.mm2),                 // As = M kAs /(J Fy d)
+    kMin: 1.5*Lmm/uA.mm2,                                  // As,min = max(kMin d, asmin)
+    asmin: 565*wmm/(1000*uA.mm2),
+    cover: 70/Lmm,
+    r50: 50/Lmm,
+    barU: metric ? "mm" : "in",
+    barScale: metric ? 1 : 1/25.4                          // mm -> display bar unit
+  };
+  return c;
+}
+let U = unitCtx(SYSTEMS[5]);                                // default: kN, m, C
+
+// internal value -> displayed number
+function cv(v, dim){
+  if(v===null||v===undefined||typeof v!=="number"||!isFinite(v)) return v;
+  const k = dim==="force"?U.kForce : dim==="line"?U.kLine : dim==="moment"?U.kMoment :
+            dim==="stress"?U.kStress : dim==="press"?U.kStress*1000 :
+            dim==="len_m"?U.kLen : dim==="len_cm"?U.kLen*100 : dim==="len_mm"?U.kLen*1000 :
+            dim==="area_m2"?U.kArea : dim==="area_mm2"?U.kArea*1e6 : dim==="steel"?U.kSteel : 1;
+  return v/k;
+}
+// displayed number -> internal value
+function ci(v, dim){
+  if(v===null||v===undefined||!isFinite(v)) return v;
+  const k = dim==="force"?U.kForce : dim==="line"?U.kLine : dim==="moment"?U.kMoment :
+            dim==="stress"?U.kStress : dim==="press"?U.kStress*1000 :
+            dim==="len_m"?U.kLen : dim==="len_cm"?U.kLen*100 : dim==="len_mm"?U.kLen*1000 :
+            dim==="area_m2"?U.kArea : dim==="area_mm2"?U.kArea*1e6 : dim==="steel"?U.kSteel : 1;
+  return v*k;
+}
+const UNIT_DIM = {"kN":"force","kN/m":"line","kN.m":"moment","kN.m/m":"moment","N/mm²":"stress","kN/m²":"press",
+  "m":"len_m","cm":"len_cm","mm":"len_mm","m²":"area_m2","mm²":"area_mm2","mm²/m":"steel"};
+function unitLabel(u){
+  switch(u){
+    case "kN": return U.forceU;
+    case "kN/m": return U.lineU;
+    case "kN.m": case "kN.m/m": return U.momentU+(u==="kN.m/m"?("/"+(U.metric?"m":"ft")):"");
+    case "N/mm²": return U.stressU;
+    case "kN/m²": return U.stressU;
+    case "m": case "cm": case "mm": return U.lenU;
+    case "m²": case "mm²": return U.areaU;
+    case "mm²/m": return U.steelU;
+    default: return u;
+  }
+}
+// Rewrites "number unit" pairs in rendered HTML from the internal units to the
+// displayed ones. Tags are skipped so geometry attributes are never touched.
+const URE = /(-?\d[\d,]*(?:\.\d+)?)\s*(mm²\/m|N\/mm²|kN\/m²|kN\/m|kN\.m|m²|mm²|cm|mm|m|kN)(?![A-Za-z0-9²\/])/g;
+function convText(html){
+  if(html===null||html===undefined) return html;
+  return String(html).split(/(<[^>]*>)/).map((seg,i)=>{
+    if(i%2===1) return seg;
+    return seg.replace(URE,(m,num,unit)=>{
+      const dim=UNIT_DIM[unit]; if(!dim) return m;
+      const v=parseFloat(String(num).replace(/,/g,""));
+      if(!isFinite(v)) return m;
+      const srcDec=(String(num).split(".")[1]||"").length;
+      const cvv=cv(v,dim);
+      let dec=Math.max(srcDec, Math.abs(cvv)<1?3:2); dec=Math.min(dec,8);
+      return f2(cvv,dec)+" "+unitLabel(unit);
+    });
+  }).join("");
+}
+// Bar diameters and the per-metre suffix follow the system as plain lengths.
+function barText(html){
+  if(html===null||html===undefined) return html;
+  let out=String(html).replace(/Ø(\d+(?:\.\d+)?)/g,(m,d)=>{
+    const v=parseFloat(d)*U.barScale;
+    const dec=U.metric?0:2;
+    return "Ø"+f2(v,dec);
+  });
+  if(!U.metric){
+    out=out.replace(/\/ m'/g,"/ ft'").replace(/per metre/g,"per foot").replace(/bars\/m/g,"bars/ft");
+  }
+  return out;
+}
+
+// formatted internal value string -> formatted displayed value string
+function cnum(str, unit){
+  const dim=UNIT_DIM[unit]; if(!dim||str===null||str===undefined) return str;
+  return String(str).split(" / ").map(part=>{
+    const v=parseFloat(String(part).replace(/,/g,""));
+    if(!isFinite(v)) return part;
+    const srcDec=(String(part).split(".")[1]||"").replace(/,/g,"").length;
+    const dec=Math.min(Math.max(srcDec,2),4);
+    return f2(cv(v,dim),dec);
+  }).join(" / ");
+}
+function cunit(unit){ return unit ? unitLabel(unit) : unit; }
+
+
+// ---------------------------------------------------------------------------
+// Formula text. The notes write their formulas in their own units, so the
+// unit constants inside them are derived for the selected system here: the
+// pure conversion factors collapse to 1 in a coherent system, and the physical
+// constants (cover, minimum steel, rounding step, the 1.5 d term) are
+// converted like any other quantity.
+// ---------------------------------------------------------------------------
+function num(v,d){ return parseFloat(f2(v, d===undefined?3:d).replace(/,/g,"")).toString(); }
+function fml(str){
+  if(!str) return str;
+  const wDenom = U.metric ? "m" : "ft";
+  const W = num(U.wmm/U.Lmm, (U.wmm/U.Lmm)<10?2:0)+" "+U.lenU;   // unit width in display units
+  let x = String(str);
+  // steel: As = M kAs/(J Fy d)
+  x = x.replace(/x 10\^6\s*\/\s*\(J F_y d\)/g, "x "+num(U.kAs,2)+"/(J F_y d)");
+  // every other 10^6 was converting kN.m to N.mm: 1 in a coherent system
+  x = x.replace(/\s*x 10\^6\s*\//g, " / ");
+  x = x.replace(/x 10\^6/g, "");
+  // shear: the 10^3/(1000 d) pair is force and unit width
+  x = x.replace(/x 10\^3\s*\/\s*\(1000 x d\)/g, "/ ("+W+" x d)");
+  x = x.replace(/x 10\^3\/\(1000 d\)/g, "/ ("+W+" d)");
+  // minimum steel
+  x = x.replace(/max\(1\.5 d, 565\.?5?\)/g, "max("+num(U.kMin)+" d, "+num(U.asmin)+")");
+  x = x.replace(/A_smin = max\(1\.5 d, 565\)/g, "A_smin = max("+num(U.kMin)+" d, "+num(U.asmin)+")");
+  // cover and the 50 mm rounding step
+  x = x.replace(/\+\s*70 mm/g, "+ "+num(U.cover)+" "+U.lenU);
+  x = x.replace(/-\s*70\b/g, "- "+num(U.cover));
+  x = x.replace(/\b50 mm\b/g, num(U.r50)+" "+U.lenU);
+  x = x.replace(/\b70 mm\b/g, num(U.cover)+" "+U.lenU);
+  x = x.replace(/\(F_cu x 1000\)/g, "(F_cu x "+W+")");
+  // the 1 m / 1 ft strip width
+  x = x.replace(/\/ 1\.0 m\b/g, "/ "+W);
+  x = x.replace(/1\.0 m\)/g, W+")");
+  x = x.replace(/x 1\.0\)/g, "x 1.0 "+wDenom+")");
+  x = x.replace(/\(B_r\.c\. x 1\.0\)/g, "(B_r.c. x 1.0 "+wDenom+")");
+  return x;
+}
+
+
+// bar arrangement text in the selected system
+function barRow(b){
+  return b.n+" Ø"+b.dia+" / m'  (provided "+f2(cv(b.provided,"steel"), U.metric?1:3)+" "+U.steelU+")";
+}
+
+// numeric formatting used everywhere
+function f2(v,d){
+  if(v===null||v===undefined||!isFinite(v)) return "";
+  const a=Math.abs(v);
+  if(a>0 && a<1e-4) return v.toExponential(3);
+  const dec = a===0 ? Math.max(d,3)
+            : a>=1000 ? (d>1?d-1:d)
+            : a<1 ? Math.min(Math.max(3-Math.floor(Math.log10(a)),3),8)
+            : d;
+  return v.toLocaleString("en-US",{minimumFractionDigits:Math.min(dec,8),maximumFractionDigits:Math.min(dec,8)});
+}
+
 const GAMMA_C = 1.5, COVER = 70, ASMIN_MIN = 565;
 
 // Renders engineering notation with real subscripts / superscripts.
@@ -225,7 +430,7 @@ function compute(type, I){
        rows:[["Main steel","A_s = M_act / (J x F_y x d)",As,"mm²/m","p.25"],
              ["Minimum","A_smin = max(1.5 d, 565)",Asmin,"mm²/m","p.15"],
              ["Governing","A_s = max(A_s, A_smin)",Asd,"mm²/m","p.25"],
-             ["Bar selection",bars.n+" Ø"+bars.dia+" / m'  (provided "+f(bars.provided,0)+" mm²/m)",null,null,"app convention"],
+             ["Bar selection",barRow(bars),null,null,"app convention"],
              ["Secondary steel","A_s,sec = max(20% A_s, A_smin)",AsSec,"mm²/m","p.26"],
              ["Secondary bars",barsSec.n+" Ø"+barsSec.dia+" / m'",null,null,"app convention"]]}
     ];
@@ -306,7 +511,7 @@ function compute(type, I){
     let sh = shearAt();
     while(sh.q>qsu && iter<40){ hist.push([trc,d,sh.l,sh.Q,sh.q]); trc+=100; d=trc-COVER; sh=shearAt(); iter++; }
     const shearRowsOf = (z)=>[["Direction used",z.dir==="I"?"Direction I":"Direction II",null,null,"p.92"],
-               ["Critical length","l = Z - d/2",z.l,"m","p.38"],
+               ["Critical length","l = Z - d/2",convText(f(z.l,3)+" m"),null,"p.38"],
                ["Shear force","Q_u = F_act x l x width",z.Q,"kN","p.38"],
                ["Actual shear stress","q_u = Q_u x 10^3 / (b x d)",z.q,"N/mm²","p.38"],
                ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]];
@@ -367,7 +572,7 @@ function compute(type, I){
              ["","per metre = A_sII / (integration width)",AsII_m,"mm²/m","p.66"],
              ["Minimum","A_smin = max(1.5 d, 565)",Asmin,"mm²/m","p.15"],
              ["Governing","A_s = max(A_sI, A_sII, A_smin)",Asd,"mm²/m","p.66"],
-             ["Bar selection",bars.n+" Ø"+bars.dia+" / m'  (provided "+f(bars.provided,0)+" mm²/m)",null,null,"app convention"]]}
+             ["Bar selection",barRow(bars),null,null,"app convention"]]}
     ];
   }
   if(type==="pm" || type==="tm"){
@@ -415,7 +620,7 @@ function compute(type, I){
              ["Direction I","Z_I = L_r.c./2 - b/2 + e_x",ZI,"m","p.89"],
              ["","M_I = (F_act x Z_I x B_r.c.) x Z_I / 2",MI,"kN.m","p.89"],
              ["","d_I = C1 sqrt(M_I x 10^6 / (F_cu x B_r.c.))",dI,"mm","p.90"],
-             ["Direction II","Z_II = B_r.c./2 - a/2 + e_y",ZII,"m","p.90"],
+             ["Direction II","Z_II = B_r.c./2 - a/2 + e_y",convText(f(ZII,3)+" m"),null,"p.90"],
              ["","M_II = (F_act x Z_II x L_r.c.) x Z_II / 2",MII,"kN.m","p.90"],
              ["","d_II = C1 sqrt(M_II x 10^6 / (F_cu x L_r.c.))",dII,"mm","p.90"],
              ["Governing","d = the larger of d_I and d_II",Math.max(dI,dII),"mm","p.91"]];
@@ -469,13 +674,13 @@ function compute(type, I){
     while(sh.q>qsu && iter<40){ hist.push([trc,d,sh.l,sh.Q,sh.q]); trc+=100; d=trc-COVER; sh=shearAt(); iter++; }
     const shearRows = isPM ? [
         ["Direction I","l_I = Z_I - d/2",sh.lI,"m","p.92"],
-        ["Direction II","l_II = Z_II - d/2",sh.lII,"m","p.92"],
-        ["Critical length","l = the larger of l_I and l_II",sh.l,"m","p.92"],
+        ["Direction II","l_II = Z_II - d/2",convText(f(sh.lII,3)+" m"),null,"p.92"],
+        ["Critical length","l = the larger of l_I and l_II",convText(f(sh.l,3)+" m"),null,"p.92"],
         ["Shear force","Q_u = F_act x l x 1.0",sh.Q,"kN","p.92"],
         ["Actual shear stress","q_u = Q_u x 10^3 / (1000 x d)",sh.q,"N/mm²","p.92"],
         ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]]
       : [
-        ["Critical length","l = Z_I - d/2",sh.l,"m","p.106"],
+        ["Critical length","l = Z_I - d/2",convText(f(sh.l,3)+" m"),null,"p.106"],
         ["Stress at the section","F4 = ((L_r.c. - l)/L_r.c.)(F1 - F2) + F2",sh.F4,"kN/m²","p.106"],
         ["Average stress","F_3av = (F1 + F4) / 2",sh.Fav,"kN/m²","p.106"],
         ["Shear force","Q_u = F_3av x l x 1.0",sh.Q,"kN","p.106"],
@@ -543,8 +748,8 @@ function compute(type, I){
              ["Direction II","A_sII = M_II / (J x F_y x d)",AsII,"mm²",isPM?"p.96":"p.123"],
              ["","per metre = A_sII / L_r.c.",AsII_m,"mm²/m",isPM?"p.96":"p.123"],
              ["Minimum","A_smin = max(1.5 d, 565)",Asmin,"mm²/m","p.15"],
-             ["Direction I bars",bars.n+" Ø"+bars.dia+" / m'  (provided "+f(bars.provided,0)+" mm²/m)",null,null,"app convention"],
-             ["Direction II bars",barsII.n+" Ø"+barsII.dia+" / m'  (provided "+f(barsII.provided,0)+" mm²/m)",null,null,"app convention"]]}
+             ["Direction I bars",bars.n+" Ø"+bars.dia+" / m'  (provided "+convText(f(bars.provided,0)+" mm²/m")+")",null,null,"app convention"],
+             ["Direction II bars",barsII.n+" Ø"+barsII.dia+" / m'  (provided "+convText(f(barsII.provided,0)+" mm²/m")+")",null,null,"app convention"]]}
     ];
   }
   if(type==="cr" || type==="ct"){
@@ -659,16 +864,16 @@ function compute(type, I){
       AsTop,AsBott,AsT1,AsT2,Asd:Math.max(AsTopD,AsBottD),bars:barsTop,barsBott,barsTr,
       qpu:Math.max(pu.q1,pu.q2), qpcu:Math.min(pu.a1,pu.a2), qu:sh.q, Xt,
       kpiSum:[[isCT?"B_1r.c. / B_2r.c.":"B_r.c.", isCT?f(B1rc,2)+" / "+f(B2rc,2)+" m":f(Bav,2)+" m"],
-              ["L_r.c.",f(Lrc,2)+" m"],["t_r.c.",f(trc,0)+" mm"],["d",f(d,0)+" mm"]],
+              ["L_r.c.",convText(f(Lrc,2)+" m")],["t_r.c.",convText(f(trc,0)+" mm")],["d",convText(f(d,0)+" mm")]],
       sumRows:[["Ultimate load R_u.l.",f(RUL,1),"kN"],
                ["Contact pressure F_act",f(Fact,1),"kN/m²"],
                ["Design moment M_max",f(Mmax,1),"kN.m"],
                ["Shear q_u / q_su",f(sh.q,3)+" / "+f(qsu,3),"N/mm²"],
                ["Punching, column 1",f(pu.q1,3)+" / "+f(pu.a1,3),"N/mm²"],
                ["Punching, column 2",f(pu.q2,3)+" / "+f(pu.a2,3),"N/mm²"],
-               ["Top steel",barsTop.n+" Ø"+barsTop.dia+" / m'",f(AsTop,0)+" mm²/m"],
-               ["Bottom steel",barsBott.n+" Ø"+barsBott.dia+" / m'",f(AsBott,0)+" mm²/m"],
-               ["Transverse steel",barsTr.n+" Ø"+barsTr.dia+" / m' each",f(Math.max(AsT1,AsT2),0)+" mm²/m"],
+               ["Top steel",barsTop.n+" Ø"+barsTop.dia+" / m'",convText(f(AsTop,0)+" mm²/m")],
+               ["Bottom steel",barsBott.n+" Ø"+barsBott.dia+" / m'",convText(f(AsBott,0)+" mm²/m")],
+               ["Transverse steel",barsTr.n+" Ø"+barsTr.dia+" / m' each",convText(f(Math.max(AsT1,AsT2),0)+" mm²/m")],
                ["Minimum steel A_s,min",f(Asmin,0),"mm²/m"]],
       notes: isCT ? ["This type has no worked example anywhere in the notes. The procedure on these screens is the notes' own, but no number here can be checked against a printed example, so treat every value as unverified.",
                      "The length carries a projection the notes give only as a range, 0.5 to 1.0 m, and never fix. It is an input here."]
@@ -790,7 +995,7 @@ function compute(type, I){
       bars:barsTop,barsBott,Fact:F1act,trc:tb,d:db,Asd:AsTop,Asmin:AsMinB,
       F1act,Z1,M1,d1req,t1,d1,l1,Qu1,qu1,As1,Asmin1,bars1,F2act,Z2,M2,d2req,t2,d2,l2,Qu2,qu2,As2,Asmin2,bars2,
       qpu:Math.max(qu1,qu2), qpcu:qsu, qu:qU,
-      kpiSum:[["Beam b x t",f(b,0)+" x "+f(tb,0)+" mm"],["d",f(db,0)+" mm"],
+      kpiSum:[["Beam b x t",convText(f(b,0)+" mm")+" x "+convText(f(tb,0)+" mm")],["d",convText(f(db,0)+" mm")],
               ["Top steel",barsTop.n+" Ø"+barsTop.dia],["Bottom steel",barsBott.n+" Ø"+barsBott.dia]],
       sumRows:[["Reactions R_1 / R_2",f(R1,1)+" / "+f(R2,1),"kN"],
                ["Footing F_1",f(L1rc,2)+" x "+f(B1rc,2),"m R.C."],
@@ -800,8 +1005,8 @@ function compute(type, I){
                ["Beam shear q_U / q_cu",f(qU,3)+" / "+f(qcu,3),"N/mm²"],
                ["Top steel A_s,top",f(AsTop,0),"mm²"],
                ["Bottom steel A_s,bott",f(AsBott,0),"mm²"],
-               ["F_1 thickness / steel",f(t1,0)+" mm, "+bars1.n+" Ø"+bars1.dia+" / m'",f(Asmin1,0)+" mm²/m min"],
-               ["F_2 thickness / steel",f(t2,0)+" mm, "+bars2.n+" Ø"+bars2.dia+" / m'",f(As2,0)+" mm²/m"]],
+               ["F_1 thickness / steel",convText(f(t1,0)+" mm")+", "+bars1.n+" Ø"+bars1.dia+" / m'",convText(f(Asmin1,0)+" mm²/m")+" min"],
+               ["F_2 thickness / steel",convText(f(t2,0)+" mm")+", "+bars2.n+" Ø"+bars2.dia+" / m'",convText(f(As2,0)+" mm²/m")]],
       notes:["F_1 thickness is not produced by any printed rule: the notes compute d = 137.4 mm from the moment and then take d = 330 mm without saying why. The thickness is an input here, set to the notes' 400 mm.",
              "M_max(+ve) has no printed formula. The notes read 957.6 kN.m off the drawn B.M.D.; the closed form used here is w_2 (L_2r.c./2)²/2, which reproduces it.",
              "The notes' minimum-steel term (0.225 + sqrt(F_cu/F_y)) b d prints as 3128.1 mm², which the printed formula does not reproduce. The coefficient is an input here, set to 0.3125 % so the notes' own bars come out.",
@@ -892,26 +1097,43 @@ function compute(type, I){
 
 // ---------- rendering ----------
 const $ = s=>document.querySelector(s);
-let state = {type:"strip", step:0, res:null, inputs:{}};
+let state = {type:"strip", step:0, res:null, inputs:{}, sys:5};
 
-function inputEls(){
+function splitUnit(label){
+  const m=/^(.*?)\s*\(([^()]+)\)\s*$/.exec(label);
+  if(m && UNIT_DIM[m[2]]) return {text:m[1], unit:m[2], dim:UNIT_DIM[m[2]]};
+  return {text:label, unit:null, dim:null};
+}
+function plain(v){ return Number(Number(v).toPrecision(10)).toString(); }
+function inputEls(vals){
   const box=$("#fields"); box.innerHTML="";
   for(const fld of FIELDS[state.type]){
     const id="in_"+fld.k;
+    const su=splitUnit(fld.label);
+    const raw = (vals && vals[fld.k]!==undefined) ? vals[fld.k] : fld.v;
+    const shown = su.dim ? plain(cv(raw,su.dim)) : raw;
+    const label = su.unit ? su.text+" ("+unitLabel(su.unit)+")" : su.text;
     box.insertAdjacentHTML("beforeend",
-      '<label for="'+id+'">'+H(fld.label)+'</label><input id="'+id+'" data-k="'+fld.k+'" type="number" step="any" value="'+fld.v+'">');
+      '<label for="'+id+'">'+H(label)+'</label><input id="'+id+'" data-k="'+fld.k+'"'+(su.dim?' data-dim="'+su.dim+'"':'')+' type="number" step="any" value="'+shown+'">');
   }
+  const barDias=[12,16,18,20,22,25].map(d=>'<option value="'+d+'">'+f2(d*U.barScale, U.metric?0:2)+'</option>').join("");
   box.insertAdjacentHTML("beforeend",
-    '<label for="in_dia">'+(state.type==="cr"||state.type==="ct"?"Longitudinal bar diameter":"Bar diameter")+' (12,16,18,20,22,25 mm)</label><select id="in_dia" data-k="dia"><option value="auto">auto (smallest that fits 5-10 bars/m)</option><option>12</option><option>16</option><option>18</option><option>20</option><option>22</option><option>25</option></select>');
+    '<label for="in_dia">'+(state.type==="cr"||state.type==="ct"?"Longitudinal bar diameter":"Bar diameter")+' (12,16,18,20,22,25 '+U.barU+')</label><select id="in_dia" data-k="dia"><option value="auto">auto (smallest that fits 5-10 bars/'+(U.metric?"m":"ft")+')</option>'+barDias+'</select>');
+  const ov=(vals&&vals.BpcOv!==undefined)?plain(cv(vals.BpcOv,"len_m")):"";
+  const ov2=(vals&&vals.LpcOv!==undefined)?plain(cv(vals.LpcOv,"len_m")):"";
   box.insertAdjacentHTML("beforeend",
-    '<div class="grid2"><div><label for="in_BpcOv">'+H("B_p.c.")+' override (m)</label><input id="in_BpcOv" data-k="BpcOv" type="number" step="any" placeholder="computed"></div>'+
-    '<div><label for="in_LpcOv">'+H("L_p.c.")+' override (m)</label><input id="in_LpcOv" data-k="LpcOv" type="number" step="any" placeholder="computed"></div></div>');
+    '<div class="grid2"><div><label for="in_BpcOv">'+H("B_p.c.")+' override ('+U.lenU+')</label><input id="in_BpcOv" data-k="BpcOv" data-dim="len_m" type="number" step="any" placeholder="computed" value="'+ov+'"></div>'+
+    '<div><label for="in_LpcOv">'+H("L_p.c.")+' override ('+U.lenU+')</label><input id="in_LpcOv" data-k="LpcOv" data-dim="len_m" type="number" step="any" placeholder="computed" value="'+ov2+'"></div></div>');
+  if(vals && vals.dia!==undefined){ const dsel=$("#in_dia"); if(dsel) dsel.value=String(vals.dia); }
 }
 
 function readInputs(){
   const o={};
   document.querySelectorAll("#fields input, #fields select").forEach(el=>{
-    if(el.value!=="" && el.value!=="auto") o[el.dataset.k]=parseFloat(el.value);
+    if(el.value!=="" && el.value!=="auto"){
+      const v=parseFloat(el.value);
+      o[el.dataset.k]= el.dataset.dim ? ci(v,el.dataset.dim) : v;
+    }
   });
   return o;
 }
@@ -920,9 +1142,8 @@ function summaryHTML(res){
   const s=res.s, t=state.type, isStrip=t==="strip";
   if(s.sumRows){
     return '<div class="card"><h3>Summary</h3><div class="sub">'+TYPES[t].name+'</div>'+
-      '<div class="kpi">'+s.kpiSum.map(k=>'<div><b>'+k[1]+'</b><small>'+H(k[0])+'</small></div>').join("")+'</div>'+
-      '<table><tbody>'+s.sumRows.map(r=>'<tr><td>'+H(r[0])+'</td><td class="num">'+r[1]+'</td><td>'+H(r[2])+'</td></tr>').join("")+'</tbody></table>'+
-      (s.notes&&s.notes.length? s.notes.map(n=>'<div class="flag">'+H(n)+'</div>').join("") : '')+
+      '<div class="kpi">'+s.kpiSum.map(k=>'<div><b>'+convText(k[1])+'</b><small>'+H(k[0])+'</small></div>').join("")+'</div>'+
+      '<table><tbody>'+s.sumRows.map(r=>'<tr><td>'+H(r[0])+'</td><td class="num">'+cnum(r[1],r[2])+'</td><td>'+H(cunit(r[2]))+'</td></tr>').join("")+'</tbody></table>'+
       '<div class="foot"><button id="prev">Back</button></div></div>';
   }
   const I0 = state.inputs || {};
@@ -931,7 +1152,7 @@ function summaryHTML(res){
   const rx = X0+(Lp-Lr)/2*sx, ry = Y0+(Bp-Br)/2*sy, rw = Lr*sx, rh = Br*sy;
   const colw = Math.min((I0.b||0.5)*sx, rw), colh = Math.min((I0.a||0.5)*sy, rh);
   const cxc = X0 + (Lp/2 + (s.ex||0))*sx, cyc = Y0 + (Bp/2 + (s.ey||0))*sy;
-  const plan='<svg viewBox="0 0 420 300" width="420">'+
+  const plan=convText('<svg viewBox="0 0 420 300" width="420">'+
     '<rect x="'+X0+'" y="'+Y0+'" width="'+W+'" height="'+HH+'" fill="#eef2f7" stroke="#9aa7b6"/>'+
     '<rect x="'+rx.toFixed(1)+'" y="'+ry.toFixed(1)+'" width="'+rw.toFixed(1)+'" height="'+rh.toFixed(1)+'" fill="#dce7f5" stroke="#0b5cad"/>'+
     '<rect x="'+(cxc-colw/2).toFixed(1)+'" y="'+(cyc-colh/2).toFixed(1)+'" width="'+colw.toFixed(1)+'" height="'+colh.toFixed(1)+'" fill="#9fb3c8" stroke="#0e1b2a"/>'+
@@ -941,25 +1162,24 @@ function summaryHTML(res){
     (s.ex?'<text x="'+(cxc+colw/2+4).toFixed(1)+'" y="'+(cyc+3).toFixed(1)+'" font-size="10" fill="#b3261e">e x '+f(s.ex,2)+' m</text>':'')+
     (s.ey?'<text x="'+(cxc+3).toFixed(1)+'" y="'+(cyc+colh/2+13).toFixed(1)+'" font-size="10" fill="#b3261e">e y '+f(s.ey,2)+' m</text>':'')+
     '<text x="60" y="285" font-size="11" fill="#12161c">B p.c. = '+f(s.Bpc,2)+' m  ·  B r.c. = '+f(s.Brc,2)+' m'+(s.Lrc?'  ·  L r.c. = '+f(s.Lrc,2)+' m':'')+'</text>'+
-    '</svg>';
+    '</svg>');
   const q = (s.qu!==undefined? s.qu : s.sh.q);
   return '<div class="card"><h3>Summary</h3><div class="sub">'+TYPES[t].name+'</div>'+
     '<div class="kpi">'+
-      '<div><b>'+f(s.Brc,2)+' m</b><small>'+H("B_r.c.")+'</small></div>'+
-      '<div><b>'+f(s.trc,0)+' mm</b><small>'+H("t_r.c.")+'</small></div>'+
-      '<div><b>'+f(s.d,0)+' mm</b><small>effective depth d</small></div>'+
+      '<div><b>'+convText(f(s.Brc,2)+' m')+'</b><small>'+H("B_r.c.")+'</small></div>'+
+      '<div><b>'+convText(f(s.trc,0)+' mm')+'</b><small>'+H("t_r.c.")+'</small></div>'+
+      '<div><b>'+convText(f(s.d,0)+' mm')+'</b><small>effective depth d</small></div>'+
       '<div><b>'+s.bars.n+' Ø'+s.bars.dia+(s.barsII?' / '+s.barsII.n+' Ø'+s.barsII.dia:'')+'</b><small>'+(s.barsII?'steel dir. I / dir. II':'main steel')+'</small></div>'+
     '</div>'+ plan +
     '<table><tbody>'+
-      '<tr><td>'+H("Ultimate load P_u.l.")+'</td><td class="num">'+f(res.PUL,1)+'</td><td>kN'+(isStrip?"/m":"")+'</td></tr>'+
-      '<tr><td>'+H("Contact pressure F_act")+'</td><td class="num">'+f(s.Fact,1)+'</td><td>kN/m²</td></tr>'+
-      '<tr><td>'+H("Shear q_u / q_su")+'</td><td class="num">'+f(q,3)+' / '+f(res.qsu,3)+'</td><td>N/mm²</td></tr>'+
-      (s.qpu!==undefined?'<tr><td>'+H("Punching q_pu / q_pcu")+'</td><td class="num">'+f(s.qpu,3)+' / '+f(s.qpcu,3)+'</td><td>N/mm²</td></tr>':'')+
-      '<tr><td>Steel required</td><td class="num">'+f(s.Asd,0)+'</td><td>mm²/m</td></tr>'+
-      '<tr><td>Bar arrangement</td><td class="num">'+s.bars.n+' Ø'+s.bars.dia+(s.barsII?' / '+s.barsII.n+' Ø'+s.barsII.dia:'')+'</td><td>per metre</td></tr>'+
-      '<tr><td>'+H("Minimum steel A_s,min")+'</td><td class="num">'+f(s.Asmin,0)+'</td><td>mm²/m</td></tr>'+
+      '<tr><td>'+H("Ultimate load P_u.l.")+'</td><td class="num">'+cnum(f(res.PUL,1),isStrip?"kN/m":"kN")+'</td><td>'+H(isStrip?U.lineU:cunit("kN"))+'</td></tr>'+
+      '<tr><td>'+H("Contact pressure F_act")+'</td><td class="num">'+cnum(f(s.Fact,1),"kN/m²")+'</td><td>'+H(cunit("kN/m²"))+'</td></tr>'+
+      '<tr><td>'+H("Shear q_u / q_su")+'</td><td class="num">'+f2(cv(q,"stress"),3)+' / '+f2(cv(res.qsu,"stress"),3)+'</td><td>'+H(U.stressU)+'</td></tr>'+
+      (s.qpu!==undefined?'<tr><td>'+H("Punching q_pu / q_pcu")+'</td><td class="num">'+f2(cv(s.qpu,"stress"),3)+' / '+f2(cv(s.qpcu,"stress"),3)+'</td><td>'+H(U.stressU)+'</td></tr>':'')+
+      '<tr><td>Steel required</td><td class="num">'+cnum(f(s.Asd,0),"mm²/m")+'</td><td>'+H(U.steelU)+'</td></tr>'+
+      '<tr><td>Bar arrangement</td><td class="num">'+s.bars.n+' Ø'+s.bars.dia+(s.barsII?' / '+s.barsII.n+' Ø'+s.barsII.dia:'')+'</td><td>per '+H(U.metric?"metre":"foot")+'</td></tr>'+
+      '<tr><td>'+H("Minimum steel A_s,min")+'</td><td class="num">'+cnum(f(s.Asmin,0),"mm²/m")+'</td><td>'+H(U.steelU)+'</td></tr>'+
     '</tbody></table>'+
-    '<div class="flag">Deliberately not in V1: combined footings, property-line footings, strap beams, rafts, pile caps and deep foundations. Development length, bond, hook and lap checks are not in the notes and are not computed here.</div>'+
     '<div class="foot"><button id="prev">Back</button></div></div>';
 }
 
@@ -978,36 +1198,36 @@ function render(){
     state.busy=false; state.view="built";
     host.innerHTML=html; return;
   }
-  if(state.step>=names.length){ host.innerHTML=summaryHTML(res); return; }
+  if(state.step>=names.length){ host.innerHTML=barText(summaryHTML(res)); return; }
   const st=res.steps[state.step];
   let h='<div class="card"><h3>'+(state.step+1)+'. '+H(st.title)+'</h3><div class="sub">'+H(st.sub)+'</div>';
-  if(st.kpi) h+='<div class="kpi">'+st.kpi.map(k=>'<div><b>'+k[1]+'</b><small>'+H(k[0])+' · '+H(k[2])+'</small></div>').join("")+'</div>';
+  if(st.kpi) h+='<div class="kpi">'+st.kpi.map(k=>'<div><b>'+cnum(k[1],k[2])+'</b><small>'+H(k[0])+' · '+H(cunit(k[2]))+'</small></div>').join("")+'</div>';
   h+='<table><thead><tr><th>Step</th><th>Formula</th><th class="num">Value</th><th>Unit</th></tr></thead><tbody>';
   for(const r of st.rows){
     const what=r[0],formula=r[1],val=r[2],unit=r[3],ref=r[4];
-    h+='<tr><td>'+H(what||"")+'</td><td>'+(formula?'<code>'+H(formula)+'</code>':"")+'</td>'+
-        '<td class="num">'+(val===null||val===undefined?"":f(val, Math.abs(val)<1?3:2))+'</td>'+
-        '<td>'+H(unit||"")+'</td></tr>';
+    const dv = (typeof val==="number" && UNIT_DIM[unit]) ? cv(val,UNIT_DIM[unit]) : val;
+    h+='<tr><td>'+H(what||"")+'</td><td>'+(formula?'<code>'+H(fml(formula))+'</code>':"")+'</td>'+
+        '<td class="num">'+(dv===null||dv===undefined?"":f2(dv, Math.abs(dv)<1?3:2))+'</td>'+
+        '<td>'+H(cunit(unit)||"")+'</td></tr>';
   }
   h+='</tbody></table>';
   if(st.checks) for(const c of st.checks){
     const pass=(c[6]==="min") ? c[1]>=c[2] : c[1]<=c[2];
+    const cu=c[5]||"N/mm²", cd=UNIT_DIM[cu]||"stress";
     h+='<div class="flag"><b>'+H(c[0])+':</b> '+H(c[3])+' → <span class="pill '+(pass?"ok":"bad")+'">'+(pass?"SAFE":"UNSAFE")+'</span>'+
-       '&nbsp; actual '+f(c[1],3)+' vs allowable '+f(c[2],3)+' '+(c[5]||"N/mm²")+'</div>';
+       '&nbsp; actual '+f2(cv(c[1],cd),3)+' vs allowable '+f2(cv(c[2],cd),3)+' '+H(cunit(cu))+'</div>';
   }
   if(st.hist && st.hist.length) h+='<div class="flag"><b>Depth increased</b> because the shear check failed: the method raises '+H("t_r.c.")+' by 100 mm and rechecks. '+ 
     st.hist.map(x=>H("t_r.c.")+' '+f(x[0],0)+' mm → '+H("q_u")+' '+f(x[4],3)).join(' · ')+'</div>';
-  if(st.hist2 && st.hist2.length) h+='<div class="flag"><b>Depth increased</b> because the punching check failed: the method takes '+H("t_r.c.")+' up by 100 mm and rechecks. '+
-    st.hist2.map(x=>H("t_r.c.")+' '+f(x[0],0)+' mm → '+H("q_pu")+' '+f(x[2],3)+' &gt; '+H("q_pcu")+' '+f(x[3],3)).join(' · ')+'</div>';
-  if(st.id==="shear" && (state.type==="strip"||state.type==="square"||state.type==="rect")) h+='<div class="flag"><b>Known inconsistency in the method:</b> the recheck step is written as l = Z - d, while the worked examples recheck with l = Z - d/2. This app follows the worked examples and flags it here rather than silently choosing.</div>';
-  if(st.id==="steel") h+='<div class="flag"><b>Bar selection is an app convention.</b> '+H("The method goes straight from A_s to an arrangement and states no selection rule; the limits of Ø12 minimum and 5 to 10 bars per metre are applied here.")+'</div>';
+  if(st.hist2 && st.hist2.length) h+='<div class="flag"><b>Depth increased</b> because the punching check failed: the method takes '+H("t_r.c.")+' up by '+H(f2(U.r50*2,2)+" "+U.lenU)+' and rechecks. '+
+    st.hist2.map(x=>H("t_r.c.")+' '+f2(cv(x[0],"len_mm"),2)+' '+U.lenU+' → '+H("q_pu")+' '+f2(cv(x[2],"stress"),3)+' &gt; '+H("q_pcu")+' '+f2(cv(x[3],"stress"),3)).join(' · ')+'</div>';
   h+='<div class="foot"><button '+(state.step===0?"disabled":"")+' id="prev">Back</button>'+
      '<button class="primary" id="next">'+(state.step===names.length-1?"Summary":"Next")+'</button></div></div>';
-  host.innerHTML=h;
+  host.innerHTML=barText(h);
 }
 
-function run(){
-  state.inputs=readInputs();
+function run(vals){
+  state.inputs = vals || readInputs();
   try{ state.res=compute(state.type, state.inputs); }
   catch(err){ $("#screen").innerHTML='<div class="card"><h3>Input error</h3><div class="sub">'+err.message+'</div></div>'; return; }
   state.step=0; render();
@@ -1021,20 +1241,47 @@ document.addEventListener("click",e=>{
     if(b){ state.step=parseInt(b.dataset.i,10); render(); }
   }
 });
-$("#type").addEventListener("change",()=>{ state.type=$("#type").value; inputEls(); run(); });
+$("#type").addEventListener("change",()=>{
+  state.type=$("#type").value;
+  const d={}; for(const f of FIELDS[state.type]) d[f.k]=f.v;
+  inputEls(d); run(d);
+});
+function sysOptions(){
+  const sel=$("#sys"); if(!sel) return;
+  sel.innerHTML=SYSTEMS.map((s,i)=>'<option value="'+i+'">'+s.f+", "+s.l+", "+s.t+'</option>').join("");
+  sel.value=String(state.sys);
+}
+$("#sys").addEventListener("change",()=>{
+  const cur=(state.inputs && Object.keys(state.inputs).length) ? state.inputs : readInputs();
+  state.sys=parseInt($("#sys").value,10)||0;
+  U=unitCtx(SYSTEMS[state.sys]);
+  try{ sessionStorage.setItem("mud_sys",String(state.sys)); }catch(e){}
+  inputEls(cur); run(cur);
+});
 $("#calc").addEventListener("click",run);
-$("#example").addEventListener("click",()=>{ inputEls(); run(); });
+if($("#example")) $("#example").addEventListener("click",()=>{ inputEls(); run(); });
 $("#enter").addEventListener("click",()=>{ $("#welcome").classList.add("hidden"); });
 
 inputEls();
 (function init(){
   const p=new URLSearchParams(location.search);
+  try{ const sv=sessionStorage.getItem("mud_sys"); if(sv!==null && SYSTEMS[parseInt(sv,10)]) state.sys=parseInt(sv,10); }catch(e){}
+  if(p.get("sys")!==null && SYSTEMS[parseInt(p.get("sys"),10)]) state.sys=parseInt(p.get("sys"),10);
+  U=unitCtx(SYSTEMS[state.sys]);
+  sysOptions();
   if(p.get("type") && TYPES[p.get("type")]){ state.type=p.get("type"); $("#type").value=state.type; inputEls(); }
   document.querySelectorAll("#fields input, #fields select").forEach(el=>{
     const v=p.get(el.dataset.k);
     if(v!==null && v!=="") el.value=v;
   });
   if(p.get("view")==="all") state.view="all";
-  run();
+  const RESERVED=["type","sys","view","step","dia","dia2"];
+  const hasInputs=[...p.keys()].some(k=>RESERVED.indexOf(k)<0);
+  if(hasInputs){ run(); }
+  else {
+    const d={}; for(const f of FIELDS[state.type]) d[f.k]=f.v;
+    if(p.get("dia")) d.dia=parseFloat(p.get("dia"));
+    run(d);
+  }
   if(p.get("step")!==null && state.view!=="all"){ state.step=parseInt(p.get("step"),10)||0; render(); }
 })();
