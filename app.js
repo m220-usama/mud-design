@@ -207,6 +207,69 @@ function f2(v,d){
   return v.toLocaleString("en-US",{minimumFractionDigits:Math.min(dec,8),maximumFractionDigits:Math.min(dec,8)});
 }
 
+// C1 / J chart from the notes: c/d, C1, J. C1 and J are read from this table
+// against c/d, interpolating linearly between the printed rows.
+const C1J = [
+  [0.1250, 4.854, 0.826],
+  [0.1375, 4.640, 0.821],
+  [0.1500, 4.465, 0.817],
+  [0.1625, 4.291, 0.813],
+  [0.1750, 4.146, 0.808],
+  [0.1875, 4.016, 0.804],
+  [0.2000, 3.899, 0.800],
+  [0.2125, 3.793, 0.795],
+  [0.2250, 3.697, 0.791],
+  [0.2375, 3.608, 0.786],
+  [0.2500, 3.526, 0.782],
+  [0.2625, 3.451, 0.778],
+  [0.2750, 3.381, 0.773],
+  [0.2875, 3.316, 0.769],
+  [0.3000, 3.255, 0.765],
+  [0.3125, 3.199, 0.760],
+  [0.3250, 3.146, 0.756],
+  [0.3375, 3.096, 0.752],
+  [0.3500, 3.049, 0.747],
+  [0.3625, 3.004, 0.743],
+  [0.3750, 2.963, 0.739],
+  [0.3875, 2.923, 0.734],
+  [0.4000, 2.885, 0.730],
+  [0.4125, 2.850, 0.726],
+  [0.4250, 2.816, 0.721],
+  [0.4375, 2.784, 0.717],
+  [0.4500, 2.753, 0.713],
+  [0.4625, 2.724, 0.708],
+  [0.4750, 2.696, 0.704],
+  [0.4875, 2.670, 0.700],
+  [0.5000, 2.645, 0.695]
+];
+// J is read off the same chart against C1: interpolate on the C1 column.
+// Above the chart's largest C1 (4.854) J is 0.826, below the smallest 0.695.
+function jFromC1(c1){
+  const v = Number(c1);
+  if(!isFinite(v)) return null;
+  const hi = C1J[0], lo = C1J[C1J.length-1];      // C1 descends down the chart
+  if(v >= hi[1]) return hi[2];
+  if(v <= lo[1]) return lo[2];
+  let i = 0;
+  while(i < C1J.length-2 && C1J[i+1][1] > v) i++;
+  const a = C1J[i], b = C1J[i+1];
+  const t = (a[1] === b[1]) ? 0 : (v - a[1]) / (b[1] - a[1]);
+  return a[2] + (b[2]-a[2])*t;
+}
+function c1FromDepth(d, M, bmm, Fcu){ return d/Math.sqrt(M*1e6/(Fcu*bmm)); }
+let REV = {};
+function c1j(cd){
+  const v = Number(cd);
+  if(!isFinite(v)) return {C1:null, J:null, cd:null, clamped:false};
+  const lo = C1J[0][0], hi = C1J[C1J.length-1][0];
+  const x = Math.min(Math.max(v, lo), hi), clamped = (x !== v);
+  let i = 0;
+  while(i < C1J.length-2 && C1J[i+1][0] < x) i++;
+  const a = C1J[i], b = C1J[i+1];
+  const t = (b[0] === a[0]) ? 0 : (x - a[0]) / (b[0] - a[0]);
+  return {C1: a[1] + (b[1]-a[1])*t, J: a[2] + (b[2]-a[2])*t, cd: x, clamped: clamped};
+}
+
 const GAMMA_C = 1.5, COVER = 70, ASMIN_MIN = 565;
 
 // Renders engineering notation with real subscripts / superscripts.
@@ -239,8 +302,7 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
-    {k:"J",    label:"Lever arm J", v:0.826}
+    {k:"cd", label:"c / d", v:0.125}
   ],
   square: [
     {k:"Pw",   label:"Column working load P_w (kN)", v:1450},
@@ -250,8 +312,7 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:40},
-    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
-    {k:"J",    label:"Lever arm J", v:0.826}
+    {k:"cd", label:"c / d", v:0.125}
   ],
   rect: [
     {k:"Pw",   label:"Column working load P_w (kN)", v:1900},
@@ -261,8 +322,7 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:30},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:400},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
-    {k:"J",    label:"Lever arm J", v:0.826}
+    {k:"cd", label:"c / d", v:0.125}
   ],
   pm: [
     {k:"Pw",   label:"Column working load P_w (kN)", v:1500},
@@ -274,8 +334,7 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
-    {k:"J",    label:"Lever arm J", v:0.826}
+    {k:"cd", label:"c / d", v:0.125}
   ],
   tm: [
     {k:"Pw",   label:"Column working load P_w (kN)", v:1500},
@@ -286,8 +345,7 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",   label:"Depth coefficient C_1", v:5.0},
-    {k:"J",    label:"Lever arm J", v:0.826}
+    {k:"cd", label:"c / d", v:0.125}
   ],
   cr: [
     {k:"P1w", label:"P_1w at the property-line column (kN)", v:1000},
@@ -301,8 +359,7 @@ const FIELDS = {
     {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",  label:"Depth coefficient C_1", v:5.0},
-    {k:"J",   label:"Lever arm J", v:0.826}
+    {k:"cd", label:"c / d", v:0.125}
   ],
   ct: [
     {k:"P1w", label:"P_1w at the property-line column (kN)", v:1800},
@@ -318,8 +375,7 @@ const FIELDS = {
     {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",  label:"Depth coefficient C_1", v:5.0},
-    {k:"J",   label:"Lever arm J", v:0.826}
+    {k:"cd", label:"c / d", v:0.125}
   ],
   strap: [
     {k:"P1w", label:"P_1w at the property-line column (kN)", v:1000},
@@ -331,15 +387,13 @@ const FIELDS = {
     {k:"a2",  label:"Column 2 a_2 across the beam (m)", v:0.45},
     {k:"b2",  label:"Column 2 b_2 along the beam (m)", v:0.70},
     {k:"bb",  label:"Strap-beam width b (mm)", v:700},
-    {k:"C1b", label:"Beam depth coefficient C_1", v:4.5},
-    {k:"Jb",  label:"Beam lever arm J", v:0.818},
+    {k:"cdb", label:"Beam c / d", v:0.125},
     {k:"mu",  label:"Beam minimum-steel coefficient (%)", v:0.3125},
     {k:"t1",  label:"F_1 footing thickness t_1 (mm)", v:400},
     {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"C1",  label:"Footing depth coefficient C_1", v:5.0},
-    {k:"J",   label:"Footing lever arm J", v:0.826}
+    {k:"cd", label:"Footing c / d", v:0.125}
   ]
 };
 
@@ -373,7 +427,36 @@ function barsFor(AsPerM){                                       // p.15: 5..10 b
 }
 
 // ---------- computation ----------
+// C_1 and J are not inputs. The depth is computed first, from the notes' depth
+// formula with the notes' coefficient C_1 = 5.0 (the notes give C_1 in the range
+// 3.5-5.0 and use 5.0 in every footing example). C_1 is then read back out of the
+// depth actually used, and J comes off the notes' chart at that C_1.
+const NOTES_C1 = 5.0, NOTES_C1B = 4.5;
 function compute(type, I){
+  REV = {};
+  I.C1 = NOTES_C1; I.J = 0.826;
+  if(type === "strap"){ I.C1b = NOTES_C1B; I.Jb = 0.818; }
+  const res = computeInner(type, I);
+  if(res && res.steps && res.steps.length > 1){
+    const add = [];
+    if(type === "strap"){
+      add.push(["Beam depth coefficient C_1","read back from the beam depth",REV.bc1,"",""]);
+      add.push(["Beam lever arm J","off the notes' chart at C_1 = "+f(REV.bc1,3),REV.bj,"",""]);
+      add.push(["Footing 1 coefficient C_1","read back from its depth",REV.f1c1,"",""]);
+      add.push(["Footing 1 lever arm J","off the chart at C_1 = "+f(REV.f1c1,3),REV.f1j,"",""]);
+      add.push(["Footing 2 coefficient C_1","read back from its depth",REV.f2c1,"",""]);
+      add.push(["Footing 2 lever arm J","off the chart at C_1 = "+f(REV.f2c1,3),REV.f2j,"",""]);
+    } else {
+      add.push(["Depth coefficient C_1","read back from the depth: C_1 = d / sqrt(M x 10^6 / (F_cu b))",REV.c1,"",""]);
+      add.push(["Lever arm J","off the notes' chart at C_1 = "+f(REV.c1,3),REV.j,"",""]);
+    }
+    const target = (type==="strap" ? res.steps.find(x=>/Beam section/i.test(x.title)) : null) || res.steps[1];
+    target.rows = target.rows.concat(add);
+  }
+  return res;
+}
+
+function computeInner(type, I){
   const tpc = I.tpc/100;                    // cm -> m
   const PUL = 1.5*I.Pw;                     // p.34 / p.27 / p.129
   const qsu = qsuOf(I.Fcu);
@@ -402,7 +485,8 @@ function compute(type, I){
     let trc = round50(dReq+COVER), d = trc-COVER;
     let l = Z-d/2000, Qu = Fact*l*1.0, qu = Qu*1e3/(1000*d), iter=0, hist=[];
     while(qu>qsu && iter<40){ hist.push([trc,d,l,Qu,qu]); trc+=100; d=trc-COVER; l=Z-d/2000; Qu=Fact*l*1.0; qu=Qu*1e3/(1000*d); iter++; }
-    const As = M*1e6/(I.J*I.Fy*d), Asmin = Math.max(1.5*d, ASMIN_MIN);
+    const C1rev = c1FromDepth(d, M, 1000, I.Fcu), J = jFromC1(C1rev); REV.c1 = C1rev; REV.j = J;
+    const As = M*1e6/(J*I.Fy*d), Asmin = Math.max(1.5*d, ASMIN_MIN);
     const Asd = Math.max(As,Asmin);
     const bars = I.dia ? fixedBars(Asd,I.dia) : barsFor(Asd);
     const AsSec = Math.max(0.20*Asd, Asmin);
@@ -535,7 +619,9 @@ function compute(type, I){
     const ad=pu.ad, bd=pu.bd, Qp=pu.Qp, Ap=pu.Ap, bo=pu.bo, terms=pu.terms, qpu=pu.qpu, qpcu=pu.qpcu;
     shearRows = shearRowsOf(sh);
 
-    const AsI = MI*1e6/(I.J*I.Fy*d), AsII = MII*1e6/(I.J*I.Fy*d);
+    const gM = (type==="square") ? {M:Mmax,b:Brc*1000} : (dI>=dII ? {M:MI,b:Lrc*1000} : {M:MII,b:Brc*1000});
+    const C1rev = c1FromDepth(d, gM.M, gM.b, I.Fcu), J = jFromC1(C1rev); REV.c1 = C1rev; REV.j = J;
+    const AsI = MI*1e6/(J*I.Fy*d), AsII = MII*1e6/(J*I.Fy*d);
     const widthI = (type==="square"?Brc:Lrc)*1000, widthII = Brc*1000;
     const AsI_m = AsI/widthI*1000, AsII_m = AsII/widthII*1000;
     const Asmin = Math.max(1.5*d, ASMIN_MIN);
@@ -704,7 +790,9 @@ function compute(type, I){
     const {ad,bd,Qp,Ap,bo,terms,qpu,qpcu} = pu;
 
     // steel
-    const AsI = MI*1e6/(I.J*I.Fy*d), AsII = MII*1e6/(I.J*I.Fy*d);
+    const gM = (dI>=dII) ? {M:MI,b:Brc*1000} : {M:MII,b:Lrc*1000};
+    const C1rev = c1FromDepth(d, gM.M, gM.b, I.Fcu), J = jFromC1(C1rev); REV.c1 = C1rev; REV.j = J;
+    const AsI = MI*1e6/(J*I.Fy*d), AsII = MII*1e6/(J*I.Fy*d);
     const AsI_m = AsI/Brc, AsII_m = AsII/Lrc;
     const Asmin = Math.max(1.5*d, ASMIN_MIN);
     const AsdI = Math.max(AsI_m,Asmin), AsdII = Math.max(AsII_m,Asmin);
@@ -851,9 +939,10 @@ function compute(type, I){
     }
 
     const Asmin = Math.max(1.5*d, ASMIN_MIN);
-    const AsTop = Msag*1e6/(I.J*I.Fy*d)/Bav;
-    const AsBott = Mhog*1e6/(I.J*I.Fy*d)/Bav;
-    const AsT1 = T.M1a*1e6/(I.J*I.Fy*d), AsT2 = T.M2a*1e6/(I.J*I.Fy*d);
+    const C1rev = c1FromDepth(d, Mmax, Bav*1000, I.Fcu), J = jFromC1(C1rev); REV.c1 = C1rev; REV.j = J;
+    const AsTop = Msag*1e6/(J*I.Fy*d)/Bav;
+    const AsBott = Mhog*1e6/(J*I.Fy*d)/Bav;
+    const AsT1 = T.M1a*1e6/(J*I.Fy*d), AsT2 = T.M2a*1e6/(J*I.Fy*d);
     const AsTopD = Math.max(AsTop,Asmin), AsBottD = Math.max(AsBott,Asmin);
     const AsTr = Math.max(AsT1,AsT2,Asmin);
     const barsTop = fixedBars(AsTopD, I.dia||22);
@@ -966,8 +1055,11 @@ function compute(type, I){
     const Qcr = Math.max(Qcr1,Qcr2);
     const qU = Qcr*1e3/(b*db);
     const qcu = 0.24*Math.sqrt(I.Fcu/GAMMA_C), qumax = 0.70*Math.sqrt(I.Fcu/GAMMA_C);
-    const AsTop = Mneg*1e6/(I.Jb*I.Fy*db);
-    const AsBott0 = Mpos*1e6/(I.J*I.Fy*db);
+    const C1revB = c1FromDepth(db, Mmax, b, I.Fcu), Jb = jFromC1(C1revB);
+    REV.bc1 = C1revB; REV.bj = Jb;
+    const C1revB2 = c1FromDepth(db, Mpos, b, I.Fcu), Jb2 = jFromC1(C1revB2); REV.b2c1 = C1revB2; REV.b2j = Jb2;
+    const AsTop = Mneg*1e6/(Jb*I.Fy*db);
+    const AsBott0 = Mpos*1e6/(Jb2*I.Fy*db);
     const muTerm = I.mu/100*b*db, thinT = 1.3*AsBott0, third = 0.15/100*b*db;
     const AsMinB = Math.max(Math.min(muTerm,thinT), third);
     const AsBott = Math.max(AsBott0, AsMinB);
@@ -978,7 +1070,8 @@ function compute(type, I){
     const d1req = I.C1*Math.sqrt(M1*1e6/(I.Fcu*L1rc*1000));
     const t1 = I.t1, d1 = t1-COVER;
     const l1 = Z1-d1/2000, Qu1 = F1act*l1, qu1 = Qu1*1e3/(1000*d1);
-    const As1 = M1*1e6/(I.J*I.Fy*d1)/L1rc, Asmin1 = Math.max(1.5*d1, ASMIN_MIN);
+    const C1rev1 = c1FromDepth(d1, M1, L1rc*1000, I.Fcu), J1 = jFromC1(C1rev1); REV.f1c1 = C1rev1; REV.f1j = J1;
+    const As1 = M1*1e6/(J1*I.Fy*d1)/L1rc, Asmin1 = Math.max(1.5*d1, ASMIN_MIN);
     const bars1 = fixedBars(Math.max(As1,Asmin1), 12);
     const F2act = R2UL/(B2rc*L2rc);
     const Z2 = (B2rc - b/1000)/2;
@@ -986,7 +1079,8 @@ function compute(type, I){
     const d2req = I.C1*Math.sqrt(M2*1e6/(I.Fcu*L2rc*1000));
     const t2 = round50(d2req+COVER), d2 = t2-COVER;
     const l2 = Z2-d2/2000, Qu2 = F2act*l2, qu2 = Qu2*1e3/(1000*d2);
-    const As2 = M2*1e6/(I.J*I.Fy*d2)/L2rc, Asmin2 = Math.max(1.5*d2, ASMIN_MIN);
+    const C1rev2 = c1FromDepth(d2, M2, L2rc*1000, I.Fcu), J2 = jFromC1(C1rev2); REV.f2c1 = C1rev2; REV.f2j = J2;
+    const As2 = M2*1e6/(J2*I.Fy*d2)/L2rc, Asmin2 = Math.max(1.5*d2, ASMIN_MIN);
     const bars2 = fixedBars(Math.max(As2,Asmin2), 16);
     const qsu = qsuOf(I.Fcu);
 
@@ -1207,7 +1301,7 @@ function render(){
     const what=r[0],formula=r[1],val=r[2],unit=r[3],ref=r[4];
     const dv = (typeof val==="number" && UNIT_DIM[unit]) ? cv(val,UNIT_DIM[unit]) : val;
     h+='<tr><td>'+H(what||"")+'</td><td>'+(formula?'<code>'+H(fml(formula))+'</code>':"")+'</td>'+
-        '<td class="num">'+(dv===null||dv===undefined?"":f2(dv, Math.abs(dv)<1?3:2))+'</td>'+
+        '<td class="num">'+(dv===null||dv===undefined?"":f2(dv, (unit===""||Math.abs(dv)<1)?3:2))+'</td>'+
         '<td>'+H(cunit(unit)||"")+'</td></tr>';
   }
   h+='</tbody></table>';
@@ -1227,7 +1321,8 @@ function render(){
 }
 
 function run(vals){
-  state.inputs = vals || readInputs();
+  const base={}; for(const f of FIELDS[state.type]) base[f.k]=f.v;
+  state.inputs = Object.assign(base, vals || readInputs());
   try{ state.res=compute(state.type, state.inputs); }
   catch(err){ $("#screen").innerHTML='<div class="card"><h3>Input error</h3><div class="sub">'+err.message+'</div></div>'; return; }
   state.step=0; render();
