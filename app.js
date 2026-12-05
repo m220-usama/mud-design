@@ -1024,6 +1024,7 @@ document.addEventListener("click",e=>{
 $("#type").addEventListener("change",()=>{ state.type=$("#type").value; inputEls(); run(); });
 $("#calc").addEventListener("click",run);
 $("#example").addEventListener("click",()=>{ inputEls(); run(); });
+$("#enter").addEventListener("click",()=>{ $("#welcome").classList.add("hidden"); });
 
 inputEls();
 (function init(){
