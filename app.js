@@ -316,15 +316,35 @@ function maxDiaOf(res){
   walk(res && res.s);
   return m;
 }
-// 4-2-2-1-6: concrete alone only below 250 mm, then minimum stirrups
-function shearCodeRows(t, qu, Fcu){
-  const qum = quMaxOf(Fcu), need = t >= 250;
+// 4-2-2-1-6: the concrete alone may be relied on only below 250 mm; above that the
+// section carries its shear with the cracked-concrete value plus the stirrups.
+function shearStepCode(t, qu, Fcu, Fy){
+  const sq = Math.sqrt(Fcu/GAMMA_C), qumax = quMaxOf(Fcu);
+  if(t < 250){
+    const qcu = 0.16*sq;
+    return {rows:[
+        ["Concrete contribution","q_cu = 0.16 sqrt(F_cu/1.5)",qcu,"N/mm²","p.4-19"],
+        ["Maximum shear stress","q_umax = 0.70 sqrt(F_cu/1.5), max 4.4",qumax,"N/mm²","p.4-28"]],
+      checks:[["Shear",qu,qcu,"q_u <= q_cu","p.4-19"],
+              ["Maximum shear",qu,qumax,"q_u <= q_umax","p.4-28"]]};
+  }
+  const qcr = 0.12*sq;                                  // Eq. 4-30, cracked concrete
+  const fy = Math.min(Fy, 420);                         // stirrup yield cap, 4-2-2-1-6 item ه
+  const muMin = Math.max(0.4/fy, 0.0010);               // Eq. 4-40, not below 0.10%
+  const leg = Math.PI*8*8/4, b = 1000, sSp = 200, n = Math.round(b/sSp);
+  const Ast = n*leg;                                    // five Ø8 links per metre, both ways
+  const mu = Ast/(b*sSp), qst = mu*(fy/1.15), qcap = qcr + qst;
   return {rows:[
-      ["Maximum shear stress","q_umax = 0.70 sqrt(F_cu/1.5), max 4.4",qum,"N/mm²","p.4-28"],
-      ["Thickness","t = "+convText(f(t,0)+" mm"),null,null,"p.4-23"],
-      ["Concrete alone in shear",(need?"not permitted, t >= ":"permitted, t < ")+convText("250 mm"),null,null,"p.4-23"],
-      ["Stirrups","5 Ø8/m at s <= "+convText("200 mm")+": "+(need?"required":"not required"),null,null,"p.4-23"]],
-    check:["Maximum shear",qu,qum,"q_u <= q_umax","p.4-28"]};
+      ["Concrete contribution, cracked","q_cu,cr = 0.12 sqrt(F_cu/1.5)",qcr,"N/mm²","p.4-21"],
+      ["Stirrup stress required","q_st = q_u - q_cu,cr",Math.max(0,qu-qcr),"N/mm²","p.4-22"],
+      ["Minimum stirrup ratio","mu_min = 0.4/F_y and not below 0.10%",muMin*100,"%","p.4-23"],
+      ["Stirrups provided","Ø8 links at 200 mm both ways, 5 per metre",Ast,"mm²/m","p.4-23"],
+      ["Provided ratio","mu = A_st/(b s)",mu*100,"%","p.4-22"],
+      ["Stirrup stress provided","q_st = mu F_y/1.15",qst,"N/mm²","p.4-22"],
+      ["Shear capacity","q_su = q_cu,cr + q_st",qcap,"N/mm²","p.4-22"],
+      ["Maximum shear stress","q_umax = 0.70 sqrt(F_cu/1.5), max 4.4",qumax,"N/mm²","p.4-28"]],
+    checks:[["Shear",qu,qcap,"q_u <= q_su","p.4-22"],
+            ["Maximum shear",qu,qumax,"q_u <= q_umax","p.4-28"]]};
 }
 
 // Renders engineering notation with real subscripts / superscripts.
@@ -332,7 +352,7 @@ function shearCodeRows(t, qu, Fcu){
 function H(t){
   if(t===null||t===undefined) return "";
   let x=String(t);
-  x=x.replace(/\^(\d+)/g,"<sup>$1</sup>");
+  x=x.replace(/\^\(?([\d.]+)\)?/g,"<sup>$1</sup>");
   x=x.replace(/_([A-Za-z0-9][A-Za-z0-9.,]*)/g,"<sub>$1</sub>");
   x=x.replace(/<=/g,"≤").replace(/>=/g,"≥");
   return x;
@@ -473,7 +493,7 @@ function fixedBars(AsPerM, dia, smax){
   return {dia, n, provided:n*a};
 }
 const qsuOf = Fcu => 0.16*Math.sqrt(Fcu/GAMMA_C);              // p.9
-const round50 = mm => Math.max(400, up(mm,50));                 // p.36 / p.13 t_rc min 400
+const round50 = mm => Math.max(300, up(mm,50));                 // 6-7-1-1-5: t >= 300 mm
 function barsFor(AsPerM, smax){                                 // p.15: 5..10 bars/m, D>=12
   const dias=[12,16,18,20,22,25], nMin=Math.ceil(1000/(smax||200)-1e-9);
   for(const dia of dias){
@@ -557,7 +577,7 @@ function computeInner(type, I){
     const Z = (Brc-I.bw)/2;                // p.20
     const M = Fact*Z*Z/2;                  // p.20
     const dReq = I.C1*Math.sqrt(M*1e6/(I.Fcu*1000));  // p.21
-    let trc = round50(dReq+COVER), d = trc-COVER;
+    let trc = round50(Math.max(dReq+COVER, I.bw*1000)), d = trc-COVER;
     let l = Z-d/2000, Qu = Fact*l*1.0, qu = Qu*1e3/(1000*d), iter=0, hist=[];
     while(qu>qsu && iter<40){ hist.push([trc,d,l,Qu,qu]); trc+=100; d=trc-COVER; l=Z-d/2000; Qu=Fact*l*1.0; qu=Qu*1e3/(1000*d); iter++; }
     const C1rev = c1FromDepth(d, M, 1000, I.Fcu), J = jFromC1(C1rev); REV.c1 = C1rev; REV.j = J;
@@ -577,14 +597,14 @@ function computeInner(type, I){
              ["Cantilever","Z = (B_r.c. - b_w) / 2",Z,"m","p.20"],
              ["Moment","M_act = F_act x Z² / 2",M,"kN.m/m","p.20"],
              ["Effective depth","d = C1 x sqrt(M_act x 10^6 / (F_cu x 1000))",dReq,"mm","p.21"],
-             ["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.21"],
-             ["Effective depth used","d = t_r.c. - "+COVER,d,"mm","p.21"]]},
+             ["R.C. thickness","t_r.c. = d + cover, cover = "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.21"],
+             ["Effective depth used","d = t_r.c. - cover",d,"mm","p.21"]]},
       {id:"shear",title:"Shear check",sub:"Critical section at d/2 from the wall face; the shear stress is checked against the concrete alone and against the maximum.",
        rows:[["Critical length","l = Z - d/2",l,"m","p.23"],
              ["Shear force","Q_u = F_act x l x 1.0",Qu,"kN","p.23"],
              ["Actual shear stress","q_u = Q_u x 10^3 / (1000 x d)",qu,"N/mm²","p.23"],
-             ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]].concat(shearCodeRows(trc,qu,I.Fcu).rows),
-       checks:[["Shear",qu,qsu,"q_u <= q_su","p.23-24"], shearCodeRows(trc,qu,I.Fcu).check], hist:hist},
+             ["Concrete in shear","alone only where t < 250 mm",null,null,"p.4-23"]].concat(shearStepCode(trc,qu,I.Fcu,I.Fy).rows),
+       checks:shearStepCode(trc,qu,I.Fcu,I.Fy).checks, hist:hist},
       {id:"steel",title:"Reinforcement",sub:"Main steel across the width, secondary steel along the strip.",
        rows:[["Main steel","A_s = M_act / (J x F_y x d)",As,"mm²/m","p.25"],
              ["Minimum",asMinText(I.Fcu,true),Asmin,"mm²/m","p.15"],
@@ -657,7 +677,7 @@ function computeInner(type, I){
     }
     const Mmax = Math.max(MI,MII);
     const dReq = type==="square" ? I.C1*Math.sqrt(Mmax*1e6/(I.Fcu*Brc*1000)) : Math.max(dI,dII);
-    let trc = round50(dReq+COVER), d=trc-COVER;
+    let trc = round50(Math.max(dReq+COVER, Math.min(I.a,I.b)*1000)), d=trc-COVER;
 
     let iter=0,hist=[];
     const shearAt = () => {
@@ -673,7 +693,7 @@ function computeInner(type, I){
                ["Critical length","l = Z - d/2",convText(f(z.l,3)+" m"),null,"p.38"],
                ["Shear force","Q_u = F_act x l x width",z.Q,"kN","p.38"],
                ["Actual shear stress","q_u = Q_u x 10^3 / (b x d)",z.q,"N/mm²","p.38"],
-               ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]];
+               ["Concrete in shear","alone only where t < 250 mm",null,null,"p.4-23"]];
     let shearRows = shearRowsOf(sh);
 
     const sq = Math.sqrt(I.Fcu/GAMMA_C);
@@ -684,7 +704,7 @@ function computeInner(type, I){
       const Ap = (2*(ad*1000)+2*(bd*1000))*d;
       const bo = 2*(ad*1000)+2*(bd*1000);
       const ls = lambdaS(d);
-      const terms = [0.8*ls*(4*d/bo+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, Math.min(0.316*ls*sq,1.70), 1.60];
+      const terms = [0.8*ls*(4*d/bo+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, Math.min(0.316*ls*sq,1.70)];
       return {ad,bd,Qp,Ap,bo,terms,qpu:Qp*1e3/Ap,qpcu:Math.min.apply(null,terms)};
     };
     let pu = punchAt();
@@ -711,12 +731,12 @@ function computeInner(type, I){
       {id:"plan",title:"Footing area",sub: type==="square"?"Square footing sized so the pressure equals q_all.":"Rectangular footing, sides differing by the column's side difference.",
        rows:rows1, kpi:[["B_r.c.",f(Brc,2),"m"],[type==="square"?"B_r.c.":"L_r.c.",f(type==="square"?Brc:Lrc,2),"m"],["t_p.c.",f(I.tpc,0),"cm"],["P_u.l.",f(PUL,1),"kN"]]},
       {id:"depth",title:"Depth from moment",sub:"Cantilever moment at the column face in each direction.",
-       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.36"],
-             ["Effective depth used","d = t_r.c. - "+COVER,d,"mm","p.36"]])},
+       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + cover, cover = "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.36"],
+             ["Effective depth used","d = t_r.c. - cover",d,"mm","p.36"]])},
       {id:"shear",title:"Shear check",sub:"Critical section at d/2 from the column face, the governing direction shown.",
-       rows:shearRows.concat(shearCodeRows(trc,sh.q,I.Fcu).rows),
-       checks:[["Shear",sh.q,qsu,"q_u <= q_su","p.39"], shearCodeRows(trc,sh.q,I.Fcu).check], hist:hist},
-      {id:"punch",title:"Punching check",sub:"Perimeter at d/2 around the column; allowable stress is the least of four expressions.",
+       rows:shearRows.concat(shearStepCode(trc,sh.q,I.Fcu,I.Fy).rows),
+       checks:shearStepCode(trc,sh.q,I.Fcu,I.Fy).checks, hist:hist},
+      {id:"punch",title:"Punching check",sub:"Perimeter at d/2 around the column; allowable stress is the least of three expressions.",
        rows:[["Punching force","Q_p = P_u.l. - F_act [(a+d)(b+d)]",Qp,"kN","p.40"],
              ["a + d",null,ad,"m","p.40"],["b + d",null,bd,"m","p.40"],
              ["Punching area","A_p = [2(a+d) + 2(b+d)] x d",Ap,"mm²","p.41"],
@@ -726,8 +746,7 @@ function computeInner(type, I){
              ["Allowable (1)","0.8 lambda_s (alpha d / b_o + 0.2) sqrt(F_cu/1.5), alpha = 4",terms[0],"N/mm²","p.10"],
              ["Allowable (2)","0.316 lambda_s (0.5 + alpha/b) sqrt(F_cu/1.5)",terms[1],"N/mm²","p.10"],
              ["Allowable (3)","0.316 lambda_s sqrt(F_cu/1.5), max 1.70",terms[2],"N/mm²","p.10"],
-             ["Allowable (4)","1.60",terms[3],"N/mm²","p.10"],
-             ["Governing allowable","q_pcu = least of the four",qpcu,"N/mm²","p.10"]],
+             ["Governing allowable","q_pcu = least of the three",qpcu,"N/mm²","p.10"]],
        checks:[["Punching",qpu,qpcu,"q_pu <= q_pcu","p.42"]], hist2:punchHist},
       {id:"steel",title:"Reinforcement",sub:"Each direction is designed for its own moment, then the minimum is applied.",
        rows:[["Direction I","A_sI = M_I / (J x F_y x d)",AsI,"mm²","p.65"],
@@ -819,7 +838,7 @@ function computeInner(type, I){
       Object.assign(s,{Fact,F1,F2,F3,F1av,F2av,MUL});
     }
     const dReq = Math.max(dI,dII);
-    let trc = round50(dReq+COVER), d = trc-COVER;
+    let trc = round50(Math.max(dReq+COVER, Math.min(I.a,I.b)*1000)), d = trc-COVER;
 
     // shear
     let iter=0, hist=[];
@@ -842,14 +861,14 @@ function computeInner(type, I){
         ["Critical length","l = the larger of l_I and l_II",convText(f(sh.l,3)+" m"),null,"p.92"],
         ["Shear force","Q_u = F_act x l x 1.0",sh.Q,"kN","p.92"],
         ["Actual shear stress","q_u = Q_u x 10^3 / (1000 x d)",sh.q,"N/mm²","p.92"],
-        ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]]
+        ["Concrete in shear","alone only where t < 250 mm",null,null,"p.4-23"]]
       : [
         ["Critical length","l = Z_I - d/2",convText(f(sh.l,3)+" m"),null,"p.106"],
         ["Stress at the section","F4 = ((L_r.c. - l)/L_r.c.)(F1 - F2) + F2",sh.F4,"kN/m²","p.106"],
         ["Average stress","F_3av = (F1 + F4) / 2",sh.Fav,"kN/m²","p.106"],
         ["Shear force","Q_u = F_3av x l x 1.0",sh.Q,"kN","p.106"],
         ["Actual shear stress","q_u = Q_u x 10^3 / (1000 x d)",sh.q,"N/mm²","p.106"],
-        ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]];
+        ["Concrete in shear","alone only where t < 250 mm",null,null,"p.4-23"]];
 
     // punching
     const sq = Math.sqrt(I.Fcu/GAMMA_C);
@@ -861,7 +880,7 @@ function computeInner(type, I){
       const bo = 2*(ad*1000)+2*(bd*1000);
       const Ap = bo*d;
       const ls = lambdaS(d);
-      const terms = [0.8*ls*(4*d/bo+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, Math.min(0.316*ls*sq,1.70), 1.60];
+      const terms = [0.8*ls*(4*d/bo+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, Math.min(0.316*ls*sq,1.70)];
       return {ad,bd,Qp,Ap,bo,terms,Fp,qpu:Qp*1e3/Ap,qpcu:Math.min.apply(null,terms)};
     };
     let pu = punchAt();
@@ -888,13 +907,13 @@ function computeInner(type, I){
         : "The footing is not shifted: the plan is sized so the maximum pressure equals q_all and the minimum stays above zero.",
        rows:rows1, kpi:[["B_r.c.",f(Brc,2),"m"],["L_r.c.",f(Lrc,2),"m"],["t_p.c.",f(I.tpc,0),"cm"],["P_u.l.",f(PUL,1),"kN"]]},
       {id:"depth",title:"Depth from moment",sub:"Two directions, each with its own lever arm on the pressure diagram.",
-       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm",isPM?"p.91":"p.105"],
-             ["Effective depth used","d = t_r.c. - "+COVER,d,"mm",isPM?"p.91":"p.105"]])},
+       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + cover, cover = "+COVER+" mm, rounded up to 50 mm",trc,"mm",isPM?"p.91":"p.105"],
+             ["Effective depth used","d = t_r.c. - cover",d,"mm",isPM?"p.91":"p.105"]])},
       {id:"shear",title:"Shear check",sub: isPM
         ? "Critical section at d/2 from the column face, in whichever direction gives the longer arm."
         : "Critical section at d/2 from the column face; the pressure there is interpolated from the trapezoid.",
-       rows:shearRows.concat(shearCodeRows(trc,sh.q,I.Fcu).rows),
-       checks:[["Shear",sh.q,qsu,"q_u <= q_su",isPM?"p.92":"p.107"], shearCodeRows(trc,sh.q,I.Fcu).check], hist:hist},
+       rows:shearRows.concat(shearStepCode(trc,sh.q,I.Fcu,I.Fy).rows),
+       checks:shearStepCode(trc,sh.q,I.Fcu,I.Fy).checks, hist:hist},
       {id:"punch",title:"Punching check",sub: isPM
         ? "Perimeter at d/2 around the column; the pressure is the uniform F_act."
         : "Perimeter at d/2 around the column; the pressure is the mean of F1 and F2.",
@@ -908,8 +927,7 @@ function computeInner(type, I){
              ["Allowable (1)","0.8 lambda_s (alpha d / b_o + 0.2) sqrt(F_cu/1.5), alpha = 4",terms[0],"N/mm²","p.10"],
              ["Allowable (2)","0.316 lambda_s (0.5 + alpha/b) sqrt(F_cu/1.5)",terms[1],"N/mm²","p.10"],
              ["Allowable (3)","0.316 lambda_s sqrt(F_cu/1.5), max 1.70",terms[2],"N/mm²","p.10"],
-             ["Allowable (4)","1.60",terms[3],"N/mm²","p.10"],
-             ["Governing allowable","q_pcu = least of the four",qpcu,"N/mm²","p.10"]],
+             ["Governing allowable","q_pcu = least of the three",qpcu,"N/mm²","p.10"]],
        checks:[["Punching",qpu,qpcu,"q_pu <= q_pcu",isPM?"p.94":"p.109"]], hist2:punchHist},
       {id:"steel",title:"Reinforcement",sub:"Each direction carries its own moment; the minimum is applied to both.",
        rows:[["Direction I","A_sI = M_I / (J x F_y x d)",AsI,"mm²",isPM?"p.95":"p.122"],
@@ -972,7 +990,7 @@ function computeInner(type, I){
     const Mmax = Math.max(Msag,Mhog);
 
     const d0 = I.C1*Math.sqrt(Mmax*1e6/(I.Fcu*Bav*1000));
-    let trc = round50(d0+COVER), d = trc-COVER;
+    let trc = round50(Math.max(d0+COVER, Math.min(I.a1,I.b1,I.a2,I.b2)*1000)), d = trc-COVER;
 
     const dInit = d;
     const hb = (dd) => {
@@ -1009,8 +1027,8 @@ function computeInner(type, I){
       const Qp1 = P1UL - Fact*ad1*bd1, bo1 = (2*bd1+ad1)*1000, Ap1 = bo1*d;
       const Qp2 = P2UL - Fact*ad2*bd2, bo2 = (2*ad2+2*bd2)*1000, Ap2 = bo2*d;
       const ls = lambdaS(d);
-      const t1 = [0.8*ls*(3*d/bo1+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a1,I.b1)/Math.max(I.a1,I.b1))*sq, Math.min(0.316*ls*sq,1.70), 1.60];
-      const t2 = [0.8*ls*(4*d/bo2+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a2,I.b2)/Math.max(I.a2,I.b2))*sq, Math.min(0.316*ls*sq,1.70), 1.60];
+      const t1 = [0.8*ls*(3*d/bo1+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a1,I.b1)/Math.max(I.a1,I.b1))*sq, Math.min(0.316*ls*sq,1.70)];
+      const t2 = [0.8*ls*(4*d/bo2+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a2,I.b2)/Math.max(I.a2,I.b2))*sq, Math.min(0.316*ls*sq,1.70)];
       return {ad1,bd1,ad2,bd2,Qp1,Ap1,bo1,Qp2,Ap2,bo2,t1,t2,
               q1:Qp1*1e3/Ap1, q2:Qp2*1e3/Ap2, a1:Math.min.apply(null,t1), a2:Math.min.apply(null,t2)};
     };
@@ -1068,8 +1086,8 @@ function computeInner(type, I){
              ["Design moment","M_max = the larger of the two",Mmax,"kN.m","p.208"]]},
       {id:"depth",title:"Depth from the longitudinal moment",sub:"One depth for the whole footing, from the larger of the two moments.",
        rows:[["Required depth","d = C_1 sqrt(M_max x 10^6/(F_cu B_av))",d0,"mm","p.208"],
-             ["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.208"],
-             ["Effective depth","d = t_r.c. - "+COVER,d,"mm","p.208"]]},
+             ["R.C. thickness","t_r.c. = d + cover, cover = "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.208"],
+             ["Effective depth","d = t_r.c. - cover",d,"mm","p.208"]]},
       {id:"trans",title:"Depth in the transverse direction",sub:"Each column is spread across the width as a hidden beam of length L = b + d (one side only at the boundary).",
        rows:[["Hidden beam 1","L_1 = b_1 + d",T.L1,"m","p.208"],
              ["","Z_1 = (B_av - a_1)/2",T.Z1,"m","p.208"],
@@ -1085,18 +1103,18 @@ function computeInner(type, I){
        rows:[["Largest shear","Q_max at the column faces",sh.Qmax,"kN","p.210"],
              ["Critical shear","Q_cr = Q_max - w_u.l. (d/2)",sh.Qcr,"kN","p.210"],
              ["Actual stress","q_u = Q_cr x 10^3/(B_av d)",sh.q,"N/mm²","p.210"],
-             ["Allowable","q_su = 0.16 sqrt(F_cu/1.5)",qsu,"N/mm²","p.9"]].concat(shearCodeRows(trc,sh.q,I.Fcu).rows),
-       checks:[["Shear",sh.q,qsu,"q_u <= q_su","p.210"], shearCodeRows(trc,sh.q,I.Fcu).check], hist:hist},
+             ["Concrete in shear","alone only where t < 250 mm",null,null,"p.4-23"]].concat(shearStepCode(trc,sh.q,I.Fcu,I.Fy).rows),
+       checks:shearStepCode(trc,sh.q,I.Fcu,I.Fy).checks, hist:hist},
       {id:"punch",title:"Punching, both columns",sub:"The perimeter at the property-line column is cut by the boundary, so it is three-sided.",
        rows:[["Column 1 force","Q_p1 = P_1u.l. - F_act[(a_1+d)(b_1+d/2)]",pu.Qp1,"kN","p.211"],
              ["Column 1 area","A_p1 = [2(b_1+d/2) + (a_1+d)] d",pu.Ap1,"mm²","p.211"],
              ["Column 1 stress","q_pu1 = Q_p1 x 10^3/A_p1",pu.q1,"N/mm²","p.211"],
              ["Size factor","lambda_s = (1000/d)^0.25, max 1",lambdaS(d),"","p.4-28"],
-             ["Column 1 allowable","least of the four terms, alpha = 3 (edge)",pu.a1,"N/mm²","p.10"],
+             ["Column 1 allowable","least of the three terms, alpha = 3 (edge)",pu.a1,"N/mm²","p.10"],
              ["Column 2 force","Q_p2 = P_2u.l. - F_act[(a_2+d)(b_2+d)]",pu.Qp2,"kN","p.213"],
              ["Column 2 area","A_p2 = [2(a_2+d) + 2(b_2+d)] d",pu.Ap2,"mm²","p.213"],
              ["Column 2 stress","q_pu2 = Q_p2 x 10^3/A_p2",pu.q2,"N/mm²","p.213"],
-             ["Column 2 allowable","least of the four terms, alpha = 4 (interior)",pu.a2,"N/mm²","p.10"]],
+             ["Column 2 allowable","least of the three terms, alpha = 4 (interior)",pu.a2,"N/mm²","p.10"]],
        checks:[["Punching col. 1",pu.q1,pu.a1,"q_pu1 <= q_pcu","p.213"],
                ["Punching col. 2",pu.q2,pu.a2,"q_pu2 <= q_pcu","p.213"]], hist2:hist2},
       {id:"steel",title:"Reinforcement",sub:"Longitudinal top and bottom, then the two hidden beams across the width.",
@@ -1151,7 +1169,7 @@ function computeInner(type, I){
     const Z1 = (B1rc - b/1000)/2;
     const M1 = F1act*Z1*L1rc*Z1/2;
     const d1req = I.C1*Math.sqrt(M1*1e6/(I.Fcu*L1rc*1000));
-    const t1 = I.t1, d1 = t1-COVER;
+    const t1 = Math.max(I.t1, 300, Math.min(I.a1,I.b1)*1000), d1 = t1-COVER;
     const l1 = Z1-d1/2000, Qu1 = F1act*l1, qu1 = Qu1*1e3/(1000*d1);
     const C1rev1 = c1FromDepth(d1, M1, L1rc*1000, I.Fcu), J1 = jFromC1(C1rev1); REV.f1c1 = C1rev1; REV.f1j = J1;
     const As1 = M1*1e6/(J1*I.Fy*d1)/L1rc, Asmin1 = asMin(I.Fcu, d1, false);
@@ -1160,7 +1178,7 @@ function computeInner(type, I){
     const Z2 = (B2rc - b/1000)/2;
     const M2 = F2act*Z2*L2rc*Z2/2;
     const d2req = I.C1*Math.sqrt(M2*1e6/(I.Fcu*L2rc*1000));
-    const t2 = round50(d2req+COVER), d2 = t2-COVER;
+    const t2 = round50(Math.max(d2req+COVER, Math.min(I.a2,I.b2)*1000)), d2 = t2-COVER;
     const l2 = Z2-d2/2000, Qu2 = F2act*l2, qu2 = Qu2*1e3/(1000*d2);
     const C1rev2 = c1FromDepth(d2, M2, L2rc*1000, I.Fcu), J2 = jFromC1(C1rev2); REV.f2c1 = C1rev2; REV.f2j = J2;
     const As2 = M2*1e6/(J2*I.Fy*d2)/L2rc, Asmin2 = asMin(I.Fcu, d2, false);
@@ -1220,7 +1238,7 @@ function computeInner(type, I){
       {id:"beam",title:"Beam section",sub:"Width chosen, depth from the larger moment.",
        rows:[["Width","b chosen (not equal to the column widths)",b,"mm","p.180"],
              ["Required depth","d = C_1 sqrt(M_max x 10^6/(F_cu b))",d0,"mm","p.180"],
-             ["Beam depth","t = d + "+COVER+" mm, rounded up to 50 mm",tb,"mm","p.180"],
+             ["Beam depth","t = d + cover, cover = "+COVER+" mm, rounded up to 50 mm",tb,"mm","p.180"],
              ["Effective depth","d = t - 70",db,"mm","p.180"]]},
       {id:"shear",title:"Beam shear and stirrups",sub:"Critical section at d/2 from each column face; the larger of the two critical shears is compared with the concrete strength.",
        rows:[["Shear at C_1","Q = P_1u.l. - w_1 b_1",Qm1,"kN","p.196"],
@@ -1247,25 +1265,25 @@ function computeInner(type, I){
              ["Projection","Z_1 = (B_1r.c. - b)/2",Z1,"m","p.198"],
              ["Moment","M_1 = (F_1act Z_1 L_1r.c.) Z_1/2",M1,"kN.m","p.198"],
              ["Depth required","d = C_1 sqrt(M_1 x 10^6/(F_cu L_1r.c.))",d1req,"mm","p.198"],
-             ["Adopted thickness","t_1 entered by the designer",t1,"mm","p.198"],
-             ["Effective depth","d_1 = t_1 - "+COVER,d1,"mm","p.198"],
+             ["Adopted thickness","t_1 entered by the designer, not below 300 mm nor the smaller column side",t1,"mm","p.198"],
+             ["Effective depth","d_1 = t_1 - cover",d1,"mm","p.198"],
              ["Shear","q_u = F_1act (Z_1 - d/2) x 10^3/(1000 d)",qu1,"N/mm²","p.199"],
              ["Steel","A_s = M_1 x 10^6/(J F_y d), per metre",As1,"mm²/m","p.200"],
              ["Minimum",asMinText(I.Fcu,false),Asmin1,"mm²/m","p.15"],
-             ["Bars",bars1.n+" Ø"+bars1.dia+" / m'",null,null,"p.200"]].concat(shearCodeRows(t1,qu1,I.Fcu).rows),
-       checks:[["Shear",qu1,qsu,"q_u <= q_su","p.199"], shearCodeRows(t1,qu1,I.Fcu).check]},
+             ["Bars",bars1.n+" Ø"+bars1.dia+" / m'",null,null,"p.200"]].concat(shearStepCode(t1,qu1,I.Fcu,I.Fy).rows),
+       checks:shearStepCode(t1,qu1,I.Fcu,I.Fy).checks},
       {id:"foot2",title:"Footing F_2 as a strip",sub:"Same calculation on the larger footing.",
        rows:[["Soil pressure","F_2act = R_2u.l./(B_2r.c. L_2r.c.)",F2act,"kN/m²","p.201"],
              ["Projection","Z_2 = (B_2r.c. - b)/2",Z2,"m","p.201"],
              ["Moment","M_2 = (F_2act Z_2 L_2r.c.) Z_2/2",M2,"kN.m","p.201"],
              ["Required depth","d = C_1 sqrt(M_2 x 10^6/(F_cu L_2r.c.))",d2req,"mm","p.201"],
-             ["Adopted thickness","t_2 = d + "+COVER+" mm, rounded up to 50 mm",t2,"mm","p.201"],
-             ["Effective depth","d_2 = t_2 - "+COVER,d2,"mm","p.201"],
+             ["Adopted thickness","t_2 = d + cover, cover = "+COVER+" mm, rounded up to 50 mm",t2,"mm","p.201"],
+             ["Effective depth","d_2 = t_2 - cover",d2,"mm","p.201"],
              ["Shear","q_u = F_2act (Z_2 - d/2) x 10^3/(1000 d)",qu2,"N/mm²","p.201"],
              ["Steel","A_s = M_2 x 10^6/(J F_y d), per metre",As2,"mm²/m","p.201"],
              ["Minimum",asMinText(I.Fcu,false),Asmin2,"mm²/m","p.15"],
-             ["Bars",bars2.n+" Ø"+bars2.dia+" / m'",null,null,"p.201"]].concat(shearCodeRows(t2,qu2,I.Fcu).rows),
-       checks:[["Shear",qu2,qsu,"q_u <= q_su","p.201"], shearCodeRows(t2,qu2,I.Fcu).check]}
+             ["Bars",bars2.n+" Ø"+bars2.dia+" / m'",null,null,"p.201"]].concat(shearStepCode(t2,qu2,I.Fcu,I.Fy).rows),
+       checks:shearStepCode(t2,qu2,I.Fcu,I.Fy).checks}
     ];
   }
 
