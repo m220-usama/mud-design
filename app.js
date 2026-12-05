@@ -995,9 +995,9 @@ function render(){
     h+='<div class="flag"><b>'+H(c[0])+':</b> '+H(c[3])+' → <span class="pill '+(pass?"ok":"bad")+'">'+(pass?"SAFE":"UNSAFE")+'</span>'+
        '&nbsp; actual '+f(c[1],3)+' vs allowable '+f(c[2],3)+' '+(c[5]||"N/mm²")+'</div>';
   }
-  if(st.hist && st.hist.length) h+='<div class="flag"><b>Depth increased</b> because the shear check failed: the method raises t_r.c. by 100 mm and rechecks. '+
+  if(st.hist && st.hist.length) h+='<div class="flag"><b>Depth increased</b> because the shear check failed: the method raises '+H("t_r.c.")+' by 100 mm and rechecks. '+ 
     st.hist.map(x=>H("t_r.c.")+' '+f(x[0],0)+' mm → '+H("q_u")+' '+f(x[4],3)).join(' · ')+'</div>';
-  if(st.hist2 && st.hist2.length) h+='<div class="flag"><b>Depth increased</b> because the punching check failed: the method takes t_r.c. up by 100 mm and rechecks. '+
+  if(st.hist2 && st.hist2.length) h+='<div class="flag"><b>Depth increased</b> because the punching check failed: the method takes '+H("t_r.c.")+' up by 100 mm and rechecks. '+
     st.hist2.map(x=>H("t_r.c.")+' '+f(x[0],0)+' mm → '+H("q_pu")+' '+f(x[2],3)+' &gt; '+H("q_pcu")+' '+f(x[3],3)).join(' · ')+'</div>';
   if(st.id==="shear" && (state.type==="strip"||state.type==="square"||state.type==="rect")) h+='<div class="flag"><b>Known inconsistency in the method:</b> the recheck step is written as l = Z - d, while the worked examples recheck with l = Z - d/2. This app follows the worked examples and flags it here rather than silently choosing.</div>';
   if(st.id==="steel") h+='<div class="flag"><b>Bar selection is an app convention.</b> '+H("The method goes straight from A_s to an arrangement and states no selection rule; the limits of Ø12 minimum and 5 to 10 bars per metre are applied here.")+'</div>';
