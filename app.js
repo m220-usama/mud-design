@@ -1451,6 +1451,7 @@ function shopModel(type,s,I){
     add(p,"x",12,perM(5,p.L),p.W-2*cov,"top, direction II","top");
     p.lean={W:p.W+2*tpc, L:p.L+2*tpc, t:tpc};
   }
+  let mkN=0; for(const p of P) for(const st of p.sets) st.mark="B"+(++mkN);
   return {parts:P};
 }
 
