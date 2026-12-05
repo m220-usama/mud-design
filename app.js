@@ -179,11 +179,13 @@ function fml(str){
   // minimum steel
   x = x.replace(/max\(1\.5 d, 565\.?5?\)/g, "max("+num(U.kMin)+" d, "+num(U.asmin)+")");
   x = x.replace(/A_smin = max\(1\.5 d, 565\)/g, "A_smin = max("+num(U.kMin)+" d, "+num(U.asmin)+")");
+  x = x.replace(/A_s,min = max\(([\d.]+)% x 1000 x d, (\d+)\)/g,
+    (m,p,fl)=> "A_s,min = max("+p+"% x "+W+" x d, "+num(fl*U.wmm/(1000*U.uA.mm2))+")");
   // cover and the 50 mm rounding step
-  x = x.replace(/\+\s*70 mm/g, "+ "+num(U.cover)+" "+U.lenU);
-  x = x.replace(/-\s*70\b/g, "- "+num(U.cover));
+  x = x.replace(new RegExp("\\+\\s*"+COVER+" mm","g"), "+ "+num(COVER/U.Lmm)+" "+U.lenU);
+  x = x.replace(new RegExp("-\\s*"+COVER+"\\b","g"), "- "+num(COVER/U.Lmm));
   x = x.replace(/\b50 mm\b/g, num(U.r50)+" "+U.lenU);
-  x = x.replace(/\b70 mm\b/g, num(U.cover)+" "+U.lenU);
+  x = x.replace(new RegExp("\\b"+COVER+" mm\\b","g"), num(COVER/U.Lmm)+" "+U.lenU);
   x = x.replace(/\(F_cu x 1000\)/g, "(F_cu x "+W+")");
   // the 1 m / 1 ft strip width
   x = x.replace(/\/ 1\.0 m\b/g, "/ "+W);
@@ -274,7 +276,56 @@ function c1j(cd){
   return {C1: a[1] + (b[1]-a[1])*t, J: a[2] + (b[2]-a[2])*t, cd: x, clamped: clamped};
 }
 
-const GAMMA_C = 1.5, COVER = 70, ASMIN_MIN = 565;
+const GAMMA_C = 1.5;
+
+// ---------- ECP 203/2025 values that the notes leave open ----------
+// Table 4-13 (p.4-72): nominal cover by exposure class, mm. [fcu <= 25, fcu > 25]
+const COVER_TABLE = {1:[25,20], 2:[30,25], 3:[35,30], 4:[45,40]};
+let COVER = 70;                                     // the cover actually used in a run
+const lambdaS = d => Math.min(1, Math.pow(1000/d, 0.25));       // 4-2-2-3 size factor
+const quMaxOf = Fcu => Math.min(0.70*Math.sqrt(Fcu/GAMMA_C), 4.4);
+function coverMin(cls, Fcu){
+  const r = COVER_TABLE[cls] || COVER_TABLE[2];
+  return Fcu <= 25 ? r[0] : r[1];
+}
+// 6-7-1-1-1: 0.15% of A_c at F_cu <= 30 rising to 0.18% at F_cu >= 40,
+// not less than 5 phi 12 per metre (5 phi 10 per metre allowed for strip footings)
+function rhoMin(Fcu){
+  return Fcu <= 30 ? 0.0015 : (Fcu >= 40 ? 0.0018 : 0.0015 + 0.0003*(Fcu-30)/10);
+}
+function asMin(Fcu, d, strip){
+  const floor = strip ? 5*Math.PI*100/4 : 5*Math.PI*144/4;
+  return Math.max(rhoMin(Fcu)*1000*d, floor);
+}
+function asMinText(Fcu, strip){
+  const pct = (rhoMin(Fcu)*100).toFixed(3).replace(/0+$/,"").replace(/\.$/,"");
+  return "A_s,min = max("+pct+"% x 1000 x d, "+(strip?"393":"565")+")";
+}
+// largest bar diameter the design ended up with
+function maxDiaOf(res){
+  let m = 0; const seen = new Set();
+  const walk = o => {
+    if(!o || typeof o !== "object" || seen.has(o)) return;
+    seen.add(o);
+    for(const k in o){
+      const v = o[k];
+      if(typeof v === "number"){ if(k === "dia") m = Math.max(m, v); }
+      else if(v && typeof v === "object") walk(v);
+    }
+  };
+  walk(res && res.s);
+  return m;
+}
+// 4-2-2-1-6: concrete alone only below 250 mm, then minimum stirrups
+function shearCodeRows(t, qu, Fcu){
+  const qum = quMaxOf(Fcu), need = t >= 250;
+  return {rows:[
+      ["Maximum shear stress","q_umax = 0.70 sqrt(F_cu/1.5), max 4.4",qum,"N/mm²","p.4-28"],
+      ["Thickness","t = "+convText(f(t,0)+" mm"),null,null,"p.4-23"],
+      ["Concrete alone","t < "+convText("250 mm")+": "+(need?"not permitted":"permitted"),null,null,"p.4-23"],
+      ["Stirrups","5 Ø8/m at s <= "+convText("200 mm")+": "+(need?"required":"not required"),null,null,"p.4-23"]],
+    check:["Maximum shear",qu,qum,"q_u <= q_umax","p.4-28"]};
+}
 
 // Renders engineering notation with real subscripts / superscripts.
 // Data strings are written as B_p.c., F_act, A_s,min, 10^6 and turned into HTML here.
@@ -392,6 +443,17 @@ const FIELDS = {
   ]
 };
 
+// ECP 203/2025 inputs. The notes carry no cover rule of their own beyond the
+// 70 mm they use, the code's cover table is indexed by an exposure class it does
+// not name footings in, and the code gives no maximum bar spacing for footings.
+// All three are entered by the designer, not assumed by the app.
+const COMMON_FIELDS = [
+  {k:"cover", label:"Nominal cover (mm)", v:70},
+  {k:"expo",  label:"Exposure class (1-4)", v:2},
+  {k:"smax",  label:"Maximum bar spacing (mm)", v:200}
+];
+for(const _ft in FIELDS) FIELDS[_ft] = FIELDS[_ft].concat(COMMON_FIELDS.map(o=>Object.assign({},o)));
+
 // solve B in  N/(B(B+dl)) + 6M/(B(B+dl)^2) = q   (p.101-102, p.88)
 function solveB(N,M,dl,q){
   const g = B => { const L=B+dl; return N/(B*L) + 6*M/(B*L*L) - q; };
@@ -405,20 +467,21 @@ const f = (x,d=2)=> (x===null||x===undefined||Number.isNaN(x)) ? "—" :
   (Math.abs(x)>=1000 ? x.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d})
                      : x.toFixed(d));
 const up = (x,step)=> Math.ceil(x/step-1e-9)*step;
-function fixedBars(AsPerM, dia){
-  const a=Math.PI*dia*dia/4, n=Math.max(5, Math.ceil(AsPerM/a));
+function fixedBars(AsPerM, dia, smax){
+  const a=Math.PI*dia*dia/4, nMin=Math.ceil(1000/(smax||200)-1e-9);
+  const n=Math.max(5, nMin, Math.ceil(AsPerM/a));
   return {dia, n, provided:n*a};
 }
 const qsuOf = Fcu => 0.16*Math.sqrt(Fcu/GAMMA_C);              // p.9
 const round50 = mm => Math.max(400, up(mm,50));                 // p.36 / p.13 t_rc min 400
-function barsFor(AsPerM){                                       // p.15: 5..10 bars/m, D>=12
-  const dias=[12,16,18,20,22,25];
+function barsFor(AsPerM, smax){                                 // p.15: 5..10 bars/m, D>=12
+  const dias=[12,16,18,20,22,25], nMin=Math.ceil(1000/(smax||200)-1e-9);
   for(const dia of dias){
-    const a=Math.PI*dia*dia/4, n=Math.ceil(AsPerM/a);
-    if(n>=5 && n<=10) return {dia, n, provided:n*a};
+    const a=Math.PI*dia*dia/4, n=Math.max(nMin, Math.ceil(AsPerM/a));
+    if(n<=10) return {dia, n, provided:n*a};
   }
-  const a=Math.PI*25*25/4;
-  return {dia:25, n:Math.ceil(AsPerM/a), provided:Math.ceil(AsPerM/a)*a};
+  const a=Math.PI*25*25/4, n=Math.max(nMin, Math.ceil(AsPerM/a));
+  return {dia:25, n, provided:n*a};
 }
 
 // ---------- computation ----------
@@ -431,7 +494,18 @@ function compute(type, I){
   REV = {};
   I.C1 = NOTES_C1; I.J = 0.826;
   if(type === "strap"){ I.C1b = NOTES_C1B; I.Jb = 0.818; }
-  const res = computeInner(type, I);
+  // The cover is entered by the designer. It is never allowed below the code's
+  // Table 4-13 minimum for the entered exposure class, nor below the largest bar
+  // diameter; the value actually used flows into every t = d + cover.
+  const expo = Math.min(4, Math.max(1, Math.round(I.expo || 2)));
+  const cmin = coverMin(expo, I.Fcu);
+  const entered = (I.cover !== undefined && I.cover > 0) ? I.cover : 70;
+  COVER = Math.max(entered, cmin);
+  let res = computeInner(type, I);
+  const phi1 = maxDiaOf(res);
+  if(phi1 > COVER){ COVER = phi1; res = computeInner(type, I); }
+  const phiMax = maxDiaOf(res);
+  res.cover = {entered, cmin, expo, used: COVER, phi: phiMax};
   if(res && res.steps && res.steps.length > 1){
     const add = [];
     if(type === "strap"){
@@ -446,7 +520,13 @@ function compute(type, I){
       add.push(["Lever arm J","off the notes' chart at C_1 = "+f(REV.c1,3),REV.j,"",""]);
     }
     const target = (type==="strap" ? res.steps.find(x=>/Beam section/i.test(x.title)) : null) || res.steps[1];
-    target.rows = target.rows.concat(add);
+    const covRows = [
+      ["Cover entered","cover entered by the designer",entered,"mm",""],
+      ["Minimum cover","exposure class "+expo+", Table 4-13",cmin,"mm",""],
+      ["Cover used","the greater of the two, and not below the largest bar",COVER,"mm",""]];
+    if(entered < cmin) covRows.push(["Cover raised","the entered cover is below Table 4-13, the code minimum governs",cmin,"mm",""]);
+    if(phiMax > Math.max(entered,cmin)) covRows.push(["Cover raised again","the entered cover is below the largest bar diameter",phiMax,"mm",""]);
+    target.rows = target.rows.concat(covRows).concat(add);
   }
   return res;
 }
@@ -481,11 +561,11 @@ function computeInner(type, I){
     let l = Z-d/2000, Qu = Fact*l*1.0, qu = Qu*1e3/(1000*d), iter=0, hist=[];
     while(qu>qsu && iter<40){ hist.push([trc,d,l,Qu,qu]); trc+=100; d=trc-COVER; l=Z-d/2000; Qu=Fact*l*1.0; qu=Qu*1e3/(1000*d); iter++; }
     const C1rev = c1FromDepth(d, M, 1000, I.Fcu), J = jFromC1(C1rev); REV.c1 = C1rev; REV.j = J;
-    const As = M*1e6/(J*I.Fy*d), Asmin = Math.max(1.5*d, ASMIN_MIN);
+    const As = M*1e6/(J*I.Fy*d), Asmin = asMin(I.Fcu, d, true);
     const Asd = Math.max(As,Asmin);
-    const bars = I.dia ? fixedBars(Asd,I.dia) : barsFor(Asd);
+    const bars = I.dia ? fixedBars(Asd,I.dia, I.smax) : barsFor(Asd, I.smax);
     const AsSec = Math.max(0.20*Asd, Asmin);
-    const barsSec = barsFor(AsSec);
+    const barsSec = barsFor(AsSec, I.smax);
     Object.assign(s,{Fact,Z,M,dReq,trc,d,l,Qu,qu,As,Asmin,Asd,bars,AsSec,barsSec,hist});
     out.s=s;
     out.steps=[
@@ -497,17 +577,17 @@ function computeInner(type, I){
              ["Cantilever","Z = (B_r.c. - b_w) / 2",Z,"m","p.20"],
              ["Moment","M_act = F_act x Z² / 2",M,"kN.m/m","p.20"],
              ["Effective depth","d = C1 x sqrt(M_act x 10^6 / (F_cu x 1000))",dReq,"mm","p.21"],
-             ["R.C. thickness","t_r.c. = d + 70 mm, rounded up to 50 mm",trc,"mm","p.21"],
-             ["Effective depth used","d = t_r.c. - 70",d,"mm","p.21"]]},
+             ["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.21"],
+             ["Effective depth used","d = t_r.c. - "+COVER,d,"mm","p.21"]]},
       {id:"shear",title:"Shear check",sub:"Critical section at d/2 from the wall face; concrete carries the shear.",
        rows:[["Critical length","l = Z - d/2",l,"m","p.23"],
              ["Shear force","Q_u = F_act x l x 1.0",Qu,"kN","p.23"],
              ["Actual shear stress","q_u = Q_u x 10^3 / (1000 x d)",qu,"N/mm²","p.23"],
-             ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]],
-       checks:[["Shear",qu,qsu,"q_u <= q_su","p.23-24"]], hist:hist},
+             ["Allowable shear stress","q_su = 0.16 sqrt(F_cu / 1.5)",qsu,"N/mm²","p.9"]].concat(shearCodeRows(trc,qu,I.Fcu).rows),
+       checks:[["Shear",qu,qsu,"q_u <= q_su","p.23-24"], shearCodeRows(trc,qu,I.Fcu).check], hist:hist},
       {id:"steel",title:"Reinforcement",sub:"Main steel across the width, secondary steel along the strip.",
        rows:[["Main steel","A_s = M_act / (J x F_y x d)",As,"mm²/m","p.25"],
-             ["Minimum","A_smin = max(1.5 d, 565)",Asmin,"mm²/m","p.15"],
+             ["Minimum",asMinText(I.Fcu,true),Asmin,"mm²/m","p.15"],
              ["Governing","A_s = max(A_s, A_smin)",Asd,"mm²/m","p.25"],
              ["Bar selection",barRow(bars),null,null,"app convention"],
              ["Secondary steel","A_s,sec = max(20% A_s, A_smin)",AsSec,"mm²/m","p.26"],
@@ -603,7 +683,8 @@ function computeInner(type, I){
       const Qp = PUL - Fact*ad*bd;
       const Ap = (2*(ad*1000)+2*(bd*1000))*d;
       const bo = 2*(ad*1000)+2*(bd*1000);
-      const terms = [0.8*(4*d/bo+0.2)*sq, 0.316*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, 0.316*sq, 1.60];
+      const ls = lambdaS(d);
+      const terms = [0.8*ls*(4*d/bo+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, Math.min(0.316*ls*sq,1.70), 1.60];
       return {ad,bd,Qp,Ap,bo,terms,qpu:Qp*1e3/Ap,qpcu:Math.min.apply(null,terms)};
     };
     let pu = punchAt();
@@ -619,9 +700,9 @@ function computeInner(type, I){
     const AsI = MI*1e6/(J*I.Fy*d), AsII = MII*1e6/(J*I.Fy*d);
     const widthI = (type==="square"?Brc:Lrc)*1000, widthII = Brc*1000;
     const AsI_m = AsI/widthI*1000, AsII_m = AsII/widthII*1000;
-    const Asmin = Math.max(1.5*d, ASMIN_MIN);
+    const Asmin = asMin(I.Fcu, d, false);
     const Asd = Math.max(AsI_m,AsII_m,Asmin);
-    const bars = I.dia ? fixedBars(Asd,I.dia) : barsFor(Asd);
+    const bars = I.dia ? fixedBars(Asd,I.dia, I.smax) : barsFor(Asd, I.smax);
 
     Object.assign(s,{Bpc,Lpc,Brc,Lrc,Fact,ZI,ZII,MI,MII,Mmax,dReq,trc,d,sh,AsI,AsII,AsI_m,AsII_m,Asmin,Asd,bars,
       Qp,Ap,qpu,qpcu,terms,bo,ad,bd,hist,punchHist});
@@ -630,19 +711,21 @@ function computeInner(type, I){
       {id:"plan",title:"Footing area",sub: type==="square"?"Square footing sized so the pressure equals q_all.":"Rectangular footing, sides differing by the column's side difference.",
        rows:rows1, kpi:[["B_r.c.",f(Brc,2),"m"],[type==="square"?"B_r.c.":"L_r.c.",f(type==="square"?Brc:Lrc,2),"m"],["t_p.c.",f(I.tpc,0),"cm"],["P_u.l.",f(PUL,1),"kN"]]},
       {id:"depth",title:"Depth from moment",sub:"Cantilever moment at the column face in each direction.",
-       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + 70 mm, rounded up to 50 mm",trc,"mm","p.36"],
-             ["Effective depth used","d = t_r.c. - 70",d,"mm","p.36"]])},
+       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.36"],
+             ["Effective depth used","d = t_r.c. - "+COVER,d,"mm","p.36"]])},
       {id:"shear",title:"Shear check",sub:"Critical section at d/2 from the column face, the governing direction shown.",
-       rows:shearRows, checks:[["Shear",sh.q,qsu,"q_u <= q_su","p.39"]], hist:hist},
+       rows:shearRows.concat(shearCodeRows(trc,sh.q,I.Fcu).rows),
+       checks:[["Shear",sh.q,qsu,"q_u <= q_su","p.39"], shearCodeRows(trc,sh.q,I.Fcu).check], hist:hist},
       {id:"punch",title:"Punching check",sub:"Perimeter at d/2 around the column; allowable stress is the least of four expressions.",
        rows:[["Punching force","Q_p = P_u.l. - F_act [(a+d)(b+d)]",Qp,"kN","p.40"],
              ["a + d",null,ad,"m","p.40"],["b + d",null,bd,"m","p.40"],
              ["Punching area","A_p = [2(a+d) + 2(b+d)] x d",Ap,"mm²","p.41"],
              ["Actual stress","q_pu = Q_p x 10^3 / A_p",qpu,"N/mm²","p.41"],
              ["Perimeter","b_o = 2(a+d) + 2(b+d)",bo,"mm","p.41"],
-             ["Allowable (1)","0.8 (alpha d / b_o + 0.2) sqrt(F_cu/1.5), alpha = 4",terms[0],"N/mm²","p.10"],
-             ["Allowable (2)","0.316 (0.5 + alpha/b) sqrt(F_cu/1.5)",terms[1],"N/mm²","p.10"],
-             ["Allowable (3)","0.316 sqrt(F_cu/1.5)",terms[2],"N/mm²","p.10"],
+             ["Size factor","lambda_s = (1000/d)^0.25, max 1",lambdaS(d),"","p.4-28"],
+             ["Allowable (1)","0.8 lambda_s (alpha d / b_o + 0.2) sqrt(F_cu/1.5), alpha = 4",terms[0],"N/mm²","p.10"],
+             ["Allowable (2)","0.316 lambda_s (0.5 + alpha/b) sqrt(F_cu/1.5)",terms[1],"N/mm²","p.10"],
+             ["Allowable (3)","0.316 lambda_s sqrt(F_cu/1.5), max 1.70",terms[2],"N/mm²","p.10"],
              ["Allowable (4)","1.60",terms[3],"N/mm²","p.10"],
              ["Governing allowable","q_pcu = least of the four",qpcu,"N/mm²","p.10"]],
        checks:[["Punching",qpu,qpcu,"q_pu <= q_pcu","p.42"]], hist2:punchHist},
@@ -651,7 +734,7 @@ function computeInner(type, I){
              ["","per metre = A_sI / (integration width)",AsI_m,"mm²/m","p.65"],
              ["Direction II","A_sII = M_II / (J x F_y x d)",AsII,"mm²","p.66"],
              ["","per metre = A_sII / (integration width)",AsII_m,"mm²/m","p.66"],
-             ["Minimum","A_smin = max(1.5 d, 565)",Asmin,"mm²/m","p.15"],
+             ["Minimum",asMinText(I.Fcu,false),Asmin,"mm²/m","p.15"],
              ["Governing","A_s = max(A_sI, A_sII, A_smin)",Asd,"mm²/m","p.66"],
              ["Bar selection",barRow(bars),null,null,"app convention"]]}
     ];
@@ -777,7 +860,8 @@ function computeInner(type, I){
       const Qp = PUL - Fp*ad*bd;
       const bo = 2*(ad*1000)+2*(bd*1000);
       const Ap = bo*d;
-      const terms = [0.8*(4*d/bo+0.2)*sq, 0.316*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, 0.316*sq, 1.60];
+      const ls = lambdaS(d);
+      const terms = [0.8*ls*(4*d/bo+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a,I.b)/Math.max(I.a,I.b))*sq, Math.min(0.316*ls*sq,1.70), 1.60];
       return {ad,bd,Qp,Ap,bo,terms,Fp,qpu:Qp*1e3/Ap,qpcu:Math.min.apply(null,terms)};
     };
     let pu = punchAt();
@@ -789,10 +873,10 @@ function computeInner(type, I){
     const C1rev = c1FromDepth(d, gM.M, gM.b, I.Fcu), J = jFromC1(C1rev); REV.c1 = C1rev; REV.j = J;
     const AsI = MI*1e6/(J*I.Fy*d), AsII = MII*1e6/(J*I.Fy*d);
     const AsI_m = AsI/Brc, AsII_m = AsII/Lrc;
-    const Asmin = Math.max(1.5*d, ASMIN_MIN);
+    const Asmin = asMin(I.Fcu, d, false);
     const AsdI = Math.max(AsI_m,Asmin), AsdII = Math.max(AsII_m,Asmin);
-    const bars  = I.dia ? fixedBars(AsdI,I.dia)  : barsFor(AsdI);
-    const barsII= I.dia ? fixedBars(AsdII,I.dia) : barsFor(AsdII);
+    const bars  = I.dia ? fixedBars(AsdI,I.dia, I.smax)  : barsFor(AsdI, I.smax);
+    const barsII= I.dia ? fixedBars(AsdII,I.dia, I.smax) : barsFor(AsdII, I.smax);
     const Asd = Math.max(AsdI,AsdII);
 
     Object.assign(s,{Bpc,Lpc,Brc,Lrc,ZI,ZII,MI,MII,dReq,trc,d,sh,AsI,AsII,AsI_m,AsII_m,Asmin,Asd,bars,barsII,
@@ -804,12 +888,13 @@ function computeInner(type, I){
         : "The footing is not shifted: the plan is sized so the maximum pressure equals q_all and the minimum stays above zero.",
        rows:rows1, kpi:[["B_r.c.",f(Brc,2),"m"],["L_r.c.",f(Lrc,2),"m"],["t_p.c.",f(I.tpc,0),"cm"],["P_u.l.",f(PUL,1),"kN"]]},
       {id:"depth",title:"Depth from moment",sub:"Two directions, each with its own lever arm on the pressure diagram.",
-       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + 70 mm, rounded up to 50 mm",trc,"mm",isPM?"p.91":"p.105"],
-             ["Effective depth used","d = t_r.c. - 70",d,"mm",isPM?"p.91":"p.105"]])},
+       rows:rowsD.concat([["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm",isPM?"p.91":"p.105"],
+             ["Effective depth used","d = t_r.c. - "+COVER,d,"mm",isPM?"p.91":"p.105"]])},
       {id:"shear",title:"Shear check",sub: isPM
         ? "Critical section at d/2 from the column face, in whichever direction gives the longer arm."
         : "Critical section at d/2 from the column face; the pressure there is interpolated from the trapezoid.",
-       rows:shearRows, checks:[["Shear",sh.q,qsu,"q_u <= q_su",isPM?"p.92":"p.107"]], hist:hist},
+       rows:shearRows.concat(shearCodeRows(trc,sh.q,I.Fcu).rows),
+       checks:[["Shear",sh.q,qsu,"q_u <= q_su",isPM?"p.92":"p.107"], shearCodeRows(trc,sh.q,I.Fcu).check], hist:hist},
       {id:"punch",title:"Punching check",sub: isPM
         ? "Perimeter at d/2 around the column; the pressure is the uniform F_act."
         : "Perimeter at d/2 around the column; the pressure is the mean of F1 and F2.",
@@ -819,9 +904,10 @@ function computeInner(type, I){
              ["Punching area","A_p = [2(a+d) + 2(b+d)] x d",Ap,"mm²",isPM?"p.93":"p.108"],
              ["Actual stress","q_pu = Q_p x 10^3 / A_p",qpu,"N/mm²",isPM?"p.93":"p.109"],
              ["Perimeter","b_o = 2(a+d) + 2(b+d)",bo,"mm","p.10"],
-             ["Allowable (1)","0.8 (alpha d / b_o + 0.2) sqrt(F_cu/1.5), alpha = 4",terms[0],"N/mm²","p.10"],
-             ["Allowable (2)","0.316 (0.5 + alpha/b) sqrt(F_cu/1.5)",terms[1],"N/mm²","p.10"],
-             ["Allowable (3)","0.316 sqrt(F_cu/1.5)",terms[2],"N/mm²","p.10"],
+             ["Size factor","lambda_s = (1000/d)^0.25, max 1",lambdaS(d),"","p.4-28"],
+             ["Allowable (1)","0.8 lambda_s (alpha d / b_o + 0.2) sqrt(F_cu/1.5), alpha = 4",terms[0],"N/mm²","p.10"],
+             ["Allowable (2)","0.316 lambda_s (0.5 + alpha/b) sqrt(F_cu/1.5)",terms[1],"N/mm²","p.10"],
+             ["Allowable (3)","0.316 lambda_s sqrt(F_cu/1.5), max 1.70",terms[2],"N/mm²","p.10"],
              ["Allowable (4)","1.60",terms[3],"N/mm²","p.10"],
              ["Governing allowable","q_pcu = least of the four",qpcu,"N/mm²","p.10"]],
        checks:[["Punching",qpu,qpcu,"q_pu <= q_pcu",isPM?"p.94":"p.109"]], hist2:punchHist},
@@ -830,7 +916,7 @@ function computeInner(type, I){
              ["","per metre = A_sI / B_r.c.",AsI_m,"mm²/m",isPM?"p.95":"p.122"],
              ["Direction II","A_sII = M_II / (J x F_y x d)",AsII,"mm²",isPM?"p.96":"p.123"],
              ["","per metre = A_sII / L_r.c.",AsII_m,"mm²/m",isPM?"p.96":"p.123"],
-             ["Minimum","A_smin = max(1.5 d, 565)",Asmin,"mm²/m","p.15"],
+             ["Minimum",asMinText(I.Fcu,false),Asmin,"mm²/m","p.15"],
              ["Direction I bars",bars.n+" Ø"+bars.dia+" / m'  (provided "+convText(f(bars.provided,0)+" mm²/m")+")",null,null,"app convention"],
              ["Direction II bars",barsII.n+" Ø"+barsII.dia+" / m'  (provided "+convText(f(barsII.provided,0)+" mm²/m")+")",null,null,"app convention"]]}
     ];
@@ -922,8 +1008,9 @@ function computeInner(type, I){
       const dm=d/1000, ad1=I.a1+dm, bd1=I.b1+dm/2, ad2=I.a2+dm, bd2=I.b2+dm;
       const Qp1 = P1UL - Fact*ad1*bd1, bo1 = (2*bd1+ad1)*1000, Ap1 = bo1*d;
       const Qp2 = P2UL - Fact*ad2*bd2, bo2 = (2*ad2+2*bd2)*1000, Ap2 = bo2*d;
-      const t1 = [0.8*(3*d/bo1+0.2)*sq, 0.316*(0.5+Math.min(I.a1,I.b1)/Math.max(I.a1,I.b1))*sq, 0.316*sq, 1.60];
-      const t2 = [0.8*(4*d/bo2+0.2)*sq, 0.316*(0.5+Math.min(I.a2,I.b2)/Math.max(I.a2,I.b2))*sq, 0.316*sq, 1.60];
+      const ls = lambdaS(d);
+      const t1 = [0.8*ls*(3*d/bo1+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a1,I.b1)/Math.max(I.a1,I.b1))*sq, Math.min(0.316*ls*sq,1.70), 1.60];
+      const t2 = [0.8*ls*(4*d/bo2+0.2)*sq, 0.316*ls*(0.5+Math.min(I.a2,I.b2)/Math.max(I.a2,I.b2))*sq, Math.min(0.316*ls*sq,1.70), 1.60];
       return {ad1,bd1,ad2,bd2,Qp1,Ap1,bo1,Qp2,Ap2,bo2,t1,t2,
               q1:Qp1*1e3/Ap1, q2:Qp2*1e3/Ap2, a1:Math.min.apply(null,t1), a2:Math.min.apply(null,t2)};
     };
@@ -933,16 +1020,16 @@ function computeInner(type, I){
       trc+=100; d=trc-COVER; sh=shearAt(); pu=punchAt(); pit++;
     }
 
-    const Asmin = Math.max(1.5*d, ASMIN_MIN);
+    const Asmin = asMin(I.Fcu, d, false);
     const C1rev = c1FromDepth(d, Mmax, Bav*1000, I.Fcu), J = jFromC1(C1rev); REV.c1 = C1rev; REV.j = J;
     const AsTop = Msag*1e6/(J*I.Fy*d)/Bav;
     const AsBott = Mhog*1e6/(J*I.Fy*d)/Bav;
     const AsT1 = T.M1a*1e6/(J*I.Fy*d), AsT2 = T.M2a*1e6/(J*I.Fy*d);
     const AsTopD = Math.max(AsTop,Asmin), AsBottD = Math.max(AsBott,Asmin);
     const AsTr = Math.max(AsT1,AsT2,Asmin);
-    const barsTop = fixedBars(AsTopD, I.dia||22);
-    const barsBott = fixedBars(AsBottD, I.dia||22);
-    const barsTr = fixedBars(AsTr, I.dia2||18);
+    const barsTop = fixedBars(AsTopD, I.dia||22, I.smax);
+    const barsBott = fixedBars(AsBottD, I.dia||22, I.smax);
+    const barsTr = fixedBars(AsTr, I.dia2||18, I.smax);
 
     Object.assign(s,{Lrc,Lpc,Bav,Fact,w,X0,Msag,Mhog,Mmax,d0,trc,d,T,sh,pu,Asmin,
       AsTop,AsBott,AsT1,AsT2,Asd:Math.max(AsTopD,AsBottD),bars:barsTop,barsBott,barsTr,
@@ -981,8 +1068,8 @@ function computeInner(type, I){
              ["Design moment","M_max = the larger of the two",Mmax,"kN.m","p.208"]]},
       {id:"depth",title:"Depth from the longitudinal moment",sub:"One depth for the whole footing, from the larger of the two moments.",
        rows:[["Required depth","d = C_1 sqrt(M_max x 10^6/(F_cu B_av))",d0,"mm","p.208"],
-             ["R.C. thickness","t_r.c. = d + 70, rounded up to 50 mm",trc,"mm","p.208"],
-             ["Effective depth","d = t_r.c. - 70",d,"mm","p.208"]]},
+             ["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.208"],
+             ["Effective depth","d = t_r.c. - "+COVER,d,"mm","p.208"]]},
       {id:"trans",title:"Depth in the transverse direction",sub:"Each column is spread across the width as a hidden beam of length L = b + d (one side only at the boundary).",
        rows:[["Hidden beam 1","L_1 = b_1 + d",T.L1,"m","p.208"],
              ["","Z_1 = (B_av - a_1)/2",T.Z1,"m","p.208"],
@@ -998,12 +1085,13 @@ function computeInner(type, I){
        rows:[["Largest shear","Q_max at the column faces",sh.Qmax,"kN","p.210"],
              ["Critical shear","Q_cr = Q_max - w_u.l. (d/2)",sh.Qcr,"kN","p.210"],
              ["Actual stress","q_u = Q_cr x 10^3/(B_av d)",sh.q,"N/mm²","p.210"],
-             ["Allowable","q_su = 0.16 sqrt(F_cu/1.5)",qsu,"N/mm²","p.9"]],
-       checks:[["Shear",sh.q,qsu,"q_u <= q_su","p.210"]], hist:hist},
+             ["Allowable","q_su = 0.16 sqrt(F_cu/1.5)",qsu,"N/mm²","p.9"]].concat(shearCodeRows(trc,sh.q,I.Fcu).rows),
+       checks:[["Shear",sh.q,qsu,"q_u <= q_su","p.210"], shearCodeRows(trc,sh.q,I.Fcu).check], hist:hist},
       {id:"punch",title:"Punching, both columns",sub:"The perimeter at the property-line column is cut by the boundary, so it is three-sided.",
        rows:[["Column 1 force","Q_p1 = P_1u.l. - F_act[(a_1+d)(b_1+d/2)]",pu.Qp1,"kN","p.211"],
              ["Column 1 area","A_p1 = [2(b_1+d/2) + (a_1+d)] d",pu.Ap1,"mm²","p.211"],
              ["Column 1 stress","q_pu1 = Q_p1 x 10^3/A_p1",pu.q1,"N/mm²","p.211"],
+             ["Size factor","lambda_s = (1000/d)^0.25, max 1",lambdaS(d),"","p.4-28"],
              ["Column 1 allowable","least of the four terms, alpha = 3 (edge)",pu.a1,"N/mm²","p.10"],
              ["Column 2 force","Q_p2 = P_2u.l. - F_act[(a_2+d)(b_2+d)]",pu.Qp2,"kN","p.213"],
              ["Column 2 area","A_p2 = [2(a_2+d) + 2(b_2+d)] d",pu.Ap2,"mm²","p.213"],
@@ -1058,7 +1146,7 @@ function computeInner(type, I){
     const muTerm = I.mu/100*b*db, thinT = 1.3*AsBott0, third = 0.15/100*b*db;
     const AsMinB = Math.max(Math.min(muTerm,thinT), third);
     const AsBott = Math.max(AsBott0, AsMinB);
-    const barsTop = fixedBars(AsTop, 22), barsBott = fixedBars(AsBott, 22);
+    const barsTop = fixedBars(AsTop, 22, I.smax), barsBott = fixedBars(AsBott, 22, I.smax);
     const F1act = R1UL/(B1rc*L1rc);
     const Z1 = (B1rc - b/1000)/2;
     const M1 = F1act*Z1*L1rc*Z1/2;
@@ -1066,7 +1154,7 @@ function computeInner(type, I){
     const t1 = I.t1, d1 = t1-COVER;
     const l1 = Z1-d1/2000, Qu1 = F1act*l1, qu1 = Qu1*1e3/(1000*d1);
     const C1rev1 = c1FromDepth(d1, M1, L1rc*1000, I.Fcu), J1 = jFromC1(C1rev1); REV.f1c1 = C1rev1; REV.f1j = J1;
-    const As1 = M1*1e6/(J1*I.Fy*d1)/L1rc, Asmin1 = Math.max(1.5*d1, ASMIN_MIN);
+    const As1 = M1*1e6/(J1*I.Fy*d1)/L1rc, Asmin1 = asMin(I.Fcu, d1, false);
     const bars1 = fixedBars(Math.max(As1,Asmin1), 12);
     const F2act = R2UL/(B2rc*L2rc);
     const Z2 = (B2rc - b/1000)/2;
@@ -1075,7 +1163,7 @@ function computeInner(type, I){
     const t2 = round50(d2req+COVER), d2 = t2-COVER;
     const l2 = Z2-d2/2000, Qu2 = F2act*l2, qu2 = Qu2*1e3/(1000*d2);
     const C1rev2 = c1FromDepth(d2, M2, L2rc*1000, I.Fcu), J2 = jFromC1(C1rev2); REV.f2c1 = C1rev2; REV.f2j = J2;
-    const As2 = M2*1e6/(J2*I.Fy*d2)/L2rc, Asmin2 = Math.max(1.5*d2, ASMIN_MIN);
+    const As2 = M2*1e6/(J2*I.Fy*d2)/L2rc, Asmin2 = asMin(I.Fcu, d2, false);
     const bars2 = fixedBars(Math.max(As2,Asmin2), 16);
     const qsu = qsuOf(I.Fcu);
 
@@ -1132,7 +1220,7 @@ function computeInner(type, I){
       {id:"beam",title:"Beam section",sub:"Width chosen, depth from the larger moment.",
        rows:[["Width","b chosen (not equal to the column widths)",b,"mm","p.180"],
              ["Required depth","d = C_1 sqrt(M_max x 10^6/(F_cu b))",d0,"mm","p.180"],
-             ["Beam depth","t = d + 70, rounded up to 50 mm",tb,"mm","p.180"],
+             ["Beam depth","t = d + "+COVER+" mm, rounded up to 50 mm",tb,"mm","p.180"],
              ["Effective depth","d = t - 70",db,"mm","p.180"]]},
       {id:"shear",title:"Beam shear and stirrups",sub:"Critical section at d/2 from each column face; the larger of the two critical shears is compared with the concrete strength.",
        rows:[["Shear at C_1","Q = P_1u.l. - w_1 b_1",Qm1,"kN","p.196"],
@@ -1160,24 +1248,24 @@ function computeInner(type, I){
              ["Moment","M_1 = (F_1act Z_1 L_1r.c.) Z_1/2",M1,"kN.m","p.198"],
              ["Depth required","d = C_1 sqrt(M_1 x 10^6/(F_cu L_1r.c.))",d1req,"mm","p.198"],
              ["Adopted thickness","t_1 entered by the designer",t1,"mm","p.198"],
-             ["Effective depth","d_1 = t_1 - 70",d1,"mm","p.198"],
+             ["Effective depth","d_1 = t_1 - "+COVER,d1,"mm","p.198"],
              ["Shear","q_u = F_1act (Z_1 - d/2) x 10^3/(1000 d)",qu1,"N/mm²","p.199"],
              ["Steel","A_s = M_1 x 10^6/(J F_y d), per metre",As1,"mm²/m","p.200"],
-             ["Minimum","max(1.5 d, 565.5)",Asmin1,"mm²/m","p.15"],
-             ["Bars",bars1.n+" Ø"+bars1.dia+" / m'",null,null,"p.200"]],
-       checks:[["Shear",qu1,qsu,"q_u <= q_su","p.199"]]},
+             ["Minimum",asMinText(I.Fcu,false),Asmin1,"mm²/m","p.15"],
+             ["Bars",bars1.n+" Ø"+bars1.dia+" / m'",null,null,"p.200"]].concat(shearCodeRows(t1,qu1,I.Fcu).rows),
+       checks:[["Shear",qu1,qsu,"q_u <= q_su","p.199"], shearCodeRows(t1,qu1,I.Fcu).check]},
       {id:"foot2",title:"Footing F_2 as a strip",sub:"Same calculation on the larger footing.",
        rows:[["Soil pressure","F_2act = R_2u.l./(B_2r.c. L_2r.c.)",F2act,"kN/m²","p.201"],
              ["Projection","Z_2 = (B_2r.c. - b)/2",Z2,"m","p.201"],
              ["Moment","M_2 = (F_2act Z_2 L_2r.c.) Z_2/2",M2,"kN.m","p.201"],
              ["Required depth","d = C_1 sqrt(M_2 x 10^6/(F_cu L_2r.c.))",d2req,"mm","p.201"],
-             ["Adopted thickness","t_2 = d + 70, rounded up to 50 mm",t2,"mm","p.201"],
-             ["Effective depth","d_2 = t_2 - 70",d2,"mm","p.201"],
+             ["Adopted thickness","t_2 = d + "+COVER+" mm, rounded up to 50 mm",t2,"mm","p.201"],
+             ["Effective depth","d_2 = t_2 - "+COVER,d2,"mm","p.201"],
              ["Shear","q_u = F_2act (Z_2 - d/2) x 10^3/(1000 d)",qu2,"N/mm²","p.201"],
              ["Steel","A_s = M_2 x 10^6/(J F_y d), per metre",As2,"mm²/m","p.201"],
-             ["Minimum","max(1.5 d, 565.5)",Asmin2,"mm²/m","p.15"],
-             ["Bars",bars2.n+" Ø"+bars2.dia+" / m'",null,null,"p.201"]],
-       checks:[["Shear",qu2,qsu,"q_u <= q_su","p.201"]]}
+             ["Minimum",asMinText(I.Fcu,false),Asmin2,"mm²/m","p.15"],
+             ["Bars",bars2.n+" Ø"+bars2.dia+" / m'",null,null,"p.201"]].concat(shearCodeRows(t2,qu2,I.Fcu).rows),
+       checks:[["Shear",qu2,qsu,"q_u <= q_su","p.201"], shearCodeRows(t2,qu2,I.Fcu).check]}
     ];
   }
 
