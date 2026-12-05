@@ -302,7 +302,6 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"cd", label:"c / d", v:0.125}
   ],
   square: [
     {k:"Pw",   label:"Column working load P_w (kN)", v:1450},
@@ -312,7 +311,6 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:40},
-    {k:"cd", label:"c / d", v:0.125}
   ],
   rect: [
     {k:"Pw",   label:"Column working load P_w (kN)", v:1900},
@@ -322,7 +320,6 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:30},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:400},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"cd", label:"c / d", v:0.125}
   ],
   pm: [
     {k:"Pw",   label:"Column working load P_w (kN)", v:1500},
@@ -334,7 +331,6 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"cd", label:"c / d", v:0.125}
   ],
   tm: [
     {k:"Pw",   label:"Column working load P_w (kN)", v:1500},
@@ -345,7 +341,6 @@ const FIELDS = {
     {k:"Fcu",  label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",   label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc",  label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"cd", label:"c / d", v:0.125}
   ],
   cr: [
     {k:"P1w", label:"P_1w at the property-line column (kN)", v:1000},
@@ -359,7 +354,6 @@ const FIELDS = {
     {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"cd", label:"c / d", v:0.125}
   ],
   ct: [
     {k:"P1w", label:"P_1w at the property-line column (kN)", v:1800},
@@ -375,7 +369,6 @@ const FIELDS = {
     {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"cd", label:"c / d", v:0.125}
   ],
   strap: [
     {k:"P1w", label:"P_1w at the property-line column (kN)", v:1000},
@@ -387,13 +380,11 @@ const FIELDS = {
     {k:"a2",  label:"Column 2 a_2 across the beam (m)", v:0.45},
     {k:"b2",  label:"Column 2 b_2 along the beam (m)", v:0.70},
     {k:"bb",  label:"Strap-beam width b (mm)", v:700},
-    {k:"cdb", label:"Beam c / d", v:0.125},
     {k:"mu",  label:"Beam minimum-steel coefficient (%)", v:0.3125},
     {k:"t1",  label:"F_1 footing thickness t_1 (mm)", v:400},
     {k:"Fcu", label:"Concrete F_cu (N/mm²)", v:25},
     {k:"Fy",  label:"Steel F_y (N/mm²)", v:360},
     {k:"tpc", label:"P.C. thickness t_p.c. (cm)", v:30},
-    {k:"cd", label:"Footing c / d", v:0.125}
   ]
 };
 
