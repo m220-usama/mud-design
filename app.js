@@ -1400,8 +1400,9 @@ function lenTxt(v){
 function dims2(a,b){ return lenTxt(a)+" × "+lenTxt(b)+" "+U.lenU; }
 
 /* the designed element, its bar sets, and nothing else */
-function shopModel(type,s){
+function shopModel(type,s,I){
   const P=[], cov=COVER, perM=(n,dim)=>Math.max(1,Math.round(n*dim/1000));
+  const tpc=(I&&I.tpc?I.tpc*10:300);          // plain concrete, cm -> mm
   let mn=0;
   const mk=(name,kind,W,L,t)=>{const p={name,kind,W,L,t,sets:[]};P.push(p);return p;};
   const add=(p,dir,dia,count,length,label,layer,kind)=>{
@@ -1442,6 +1443,14 @@ function shopModel(type,s){
     add(f2,"y",s.bars2.dia,perM(s.bars2.n,f2.W),f2.L-2*cov,"direction I");
     add(f2,"x",s.bars2.dia,perM(s.bars2.n,f2.L),f2.W-2*cov,"direction II");
   }
+  // Every footing detail on the code sheet carries a top mat in both directions
+  // and sits on a plain-concrete layer of its own size and thickness.
+  for(const p of P){
+    if(p.kind!=="footing") continue;
+    add(p,"y",12,perM(5,p.W),p.L-2*cov,"top, direction I","top");
+    add(p,"x",12,perM(5,p.L),p.W-2*cov,"top, direction II","top");
+    p.lean={W:p.W+2*tpc, L:p.L+2*tpc, t:tpc};
+  }
   return {parts:P};
 }
 
@@ -1469,9 +1478,12 @@ function dLegend(p,x,y){
 /* horizontal projection */
 function dPlan(p,W,H){
   const pad=18, leg=p.sets.length*13+6, w=W-2*pad, h=H-2*pad-leg;
-  const sc=Math.min(w/p.W,h/p.L);
-  const bw=p.W*sc, bh=p.L*sc, x0=(W-bw)/2, y0=pad+(h-bh)/2;
-  let o=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
+  const lw0=p.lean?p.lean.W:p.W, lh0=p.lean?p.lean.L:p.L;
+  const sc=Math.min(w/lw0,h/lh0);
+  const lw=lw0*sc, lh=lh0*sc, lx=(W-lw)/2, ly=pad+(h-lh)/2;
+  const bw=p.W*sc, bh=p.L*sc, x0=lx+(lw-bw)/2, y0=ly+(lh-bh)/2;
+  let o=p.lean ? sRect(lx,ly,lw,lh,"#efe9dc",SC.edge,1.1,"4 3") : "";
+  o+=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
   for(const st of p.sets){
     if(st.kind==="stirrup") continue;
     const c=colOf(st), d=dashOf(st);
@@ -1486,9 +1498,14 @@ function dPlan(p,W,H){
 /* side view: length across, thickness up */
 function dSide(p,W,H){
   const pad=18, w=W-2*pad, h=H-2*pad;
-  const sc=Math.min(w/p.L,h/p.t);
-  const bw=p.L*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-bh)/2;
-  let o=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
+  const lt=p.lean?p.lean.t:0, totH=p.t+lt;
+  const sc=Math.min(w/(p.lean?p.lean.L:p.L), h/totH);
+  const bw=p.L*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-totH*sc)/2;
+  let o="";
+  if(p.lean){ const lw=p.lean.L*sc; o+=sRect((W-lw)/2,y0+bh,lw,lt*sc,"#efe9dc",SC.edge,1.1,"4 3"); }
+  o+=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
+  o+=sLine(x0,y0-5,x0+COVER*sc,y0-5,SC.dim,0.8)+sLine(x0,y0-8,x0,y0-2,SC.dim,0.8)+sLine(x0+COVER*sc,y0-8,x0+COVER*sc,y0-2,SC.dim,0.8);
+  o+=sTxt(x0+COVER*sc+3,y0-3,"cover "+lenTxt(COVER)+" "+U.lenU,8,"start",SC.dim);
   for(const st of p.sets){
     if(st.kind==="stirrup"){
       for(const q of spread(st.count,p.L)) o+=sLine(x0+q*sc,y0+COVER*sc,x0+q*sc,y0+bh-COVER*sc,SC.stir,0.7);
@@ -1505,9 +1522,14 @@ function dSide(p,W,H){
 /* end view: width across, thickness up */
 function dEnd(p,W,H){
   const pad=18, w=W-2*pad, h=H-2*pad;
-  const sc=Math.min(w/p.W,h/p.t);
-  const bw=p.W*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-bh)/2;
-  let o=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
+  const lt=p.lean?p.lean.t:0, totH=p.t+lt;
+  const sc=Math.min(w/(p.lean?p.lean.W:p.W), h/totH);
+  const bw=p.W*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-totH*sc)/2;
+  let o="";
+  if(p.lean){ const lw=p.lean.W*sc; o+=sRect((W-lw)/2,y0+bh,lw,lt*sc,"#efe9dc",SC.edge,1.1,"4 3"); }
+  o+=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
+  o+=sLine(x0,y0-5,x0+COVER*sc,y0-5,SC.dim,0.8)+sLine(x0,y0-8,x0,y0-2,SC.dim,0.8)+sLine(x0+COVER*sc,y0-8,x0+COVER*sc,y0-2,SC.dim,0.8);
+  o+=sTxt(x0+COVER*sc+3,y0-3,"cover "+lenTxt(COVER)+" "+U.lenU,8,"start",SC.dim);
   for(const st of p.sets){
     if(st.kind==="stirrup"){
       o+=sRect(x0+COVER*sc,y0+COVER*sc,bw-2*COVER*sc,bh-2*COVER*sc,"none",SC.stir,1);
@@ -1530,7 +1552,8 @@ function d3D(p,W,H){
   const ax=Math.cos(Math.PI/6), ay=0.5, pad=16;
   const pr=(x,y,z)=>[(x-y)*ax,(x+y)*ay-z];
   const xs=[],ys=[];
-  for(const x of [0,p.W]) for(const y of [0,p.L]) for(const z of [0,p.t]){const q=pr(x,y,z); xs.push(q[0]); ys.push(q[1]);}
+  const dxL=p.lean?(p.lean.W-p.W)/2:0, dyL=p.lean?(p.lean.L-p.L)/2:0, zL=p.lean?-p.lean.t:0;
+  for(const x of [-dxL,p.W+dxL]) for(const y of [-dyL,p.L+dyL]) for(const z of [zL,p.t]){const q=pr(x,y,z); xs.push(q[0]); ys.push(q[1]);}
   const minx=Math.min.apply(null,xs),maxx=Math.max.apply(null,xs),miny=Math.min.apply(null,ys),maxy=Math.max.apply(null,ys);
   const sc=Math.min((W-2*pad)/Math.max(maxx-minx,1),(H-2*pad)/Math.max(maxy-miny,1));
   const ox=(W-(maxx-minx)*sc)/2-minx*sc, oy=(H-(maxy-miny)*sc)/2-miny*sc;
@@ -1557,6 +1580,12 @@ function d3D(p,W,H){
     } else {
       for(const q of thin(spread(st.count,p.L),16)){ const a=V(cov,q,z), b=V(p.W-cov,q,z); o+=sLine(a[0],a[1],b[0],b[1],c,1.6); }
     }
+  }
+  if(p.lean){
+    const dx=(p.lean.W-p.W)/2, dy=(p.lean.L-p.L)/2, lz=-p.lean.t;
+    o+=face([V(-dx,-dy,lz),V(p.W+dx,-dy,lz),V(p.W+dx,p.L+dy,lz),V(-dx,p.L+dy,lz)],"#efe9dc",0.55);
+    o+=face([V(-dx,-dy,lz),V(p.W+dx,-dy,lz),V(p.W+dx,-dy,0),V(-dx,-dy,0)],"#e6dfd0",0.75);
+    o+=face([V(p.W+dx,-dy,lz),V(p.W+dx,p.L+dy,lz),V(p.W+dx,p.L+dy,0),V(p.W+dx,-dy,0)],"#ded7c8",0.75);
   }
   const E=(a,b)=>o+=sLine(a[0],a[1],b[0],b[1],SC.edge,1.2);
   for(const z of [0,p.t]){
@@ -1590,7 +1619,7 @@ function dBar(r){
 }
 
 function shopHTML(res){
-  const model=shopModel(state.type,res.s), sched=shopSchedule(model);
+  const model=shopModel(state.type,res.s,state.inputs||{}), sched=shopSchedule(model);
   const conc=model.parts.map(p=>({name:p.name,v:(p.W/1000)*(p.L/1000)*(p.t/1000)}));
   const concTot=conc.reduce((a,b)=>a+b.v,0);
   const steelTot=sched.reduce((a,b)=>a+b.kg,0);
