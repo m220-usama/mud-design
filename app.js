@@ -66,7 +66,11 @@ function unitCtx(sy){
     cover: 70/Lmm,
     r50: 50/Lmm,
     barU: metric ? "mm" : "in",
-    barScale: metric ? 1 : 1/25.4                          // mm -> display bar unit
+    barScale: metric ? 1 : 1/25.4,                         // mm -> display bar unit
+    volU:   metric ? "m³" : "ft³",
+    kVol:   metric ? 1 : 35.3146667,                       // m³ -> display volume
+    wtU:    metric ? "kg" : "lb",
+    kWt:    metric ? 1 : 2.20462262                        // kg -> display weight
   };
   return c;
 }
@@ -1229,7 +1233,7 @@ function summaryHTML(res){
     return '<div class="card"><h3>Summary</h3><div class="sub">'+TYPES[t].name+'</div>'+
       '<div class="kpi">'+s.kpiSum.map(k=>'<div><b>'+convText(k[1])+'</b><small>'+H(k[0])+'</small></div>').join("")+'</div>'+
       '<table><tbody>'+s.sumRows.map(r=>'<tr><td>'+H(r[0])+'</td><td class="num">'+cnum(r[1],r[2])+'</td><td>'+H(cunit(r[2]))+'</td></tr>').join("")+'</tbody></table>'+
-      '<div class="foot"><button id="prev">Back</button></div></div>';
+      '<div class="foot"><button id="prev">Back</button><button class="primary" id="next">Shop drawing</button></div></div>';
   }
   const I0 = state.inputs || {};
   const Lp = s.Lpc||s.Bpc, Bp = s.Bpc, Lr = s.Lrc||s.Brc, Br = s.Brc;
@@ -1265,7 +1269,260 @@ function summaryHTML(res){
       '<tr><td>Bar arrangement</td><td class="num">'+s.bars.n+' Ø'+s.bars.dia+(s.barsII?' / '+s.barsII.n+' Ø'+s.barsII.dia:'')+'</td><td>per '+H(U.metric?"metre":"foot")+'</td></tr>'+
       '<tr><td>'+H("Minimum steel A_s,min")+'</td><td class="num">'+cnum(f(s.Asmin,0),"mm²/m")+'</td><td>'+H(U.steelU)+'</td></tr>'+
     '</tbody></table>'+
-    '<div class="foot"><button id="prev">Back</button></div></div>';
+    '<div class="foot"><button id="prev">Back</button><button class="primary" id="next">Shop drawing</button></div></div>';
+}
+
+// ---------------------------------------------------------------------------
+// Shop drawing: the designed element with its reinforcement, the three
+// projections, the bar schedule and the concrete / steel quantities.
+// Bar lengths are taken as straight bars ending at the cover (no hooks, no
+// laps); weight uses the standard 0.006165 kg per metre per mm2 of bar area.
+// ---------------------------------------------------------------------------
+const UNIT_W = 0.006165;
+const barKg = (dia, len_m) => UNIT_W*dia*dia*len_m;
+
+/* ===================== shop drawing ===================== */
+const SC = {body:"#e9f1f9", edge:"#1f4e79", top:"#c0392b", bot:"#1f6fb2", stir:"#7b4fa8", txt:"#20303f", dim:"#6b7c8d"};
+
+function svgWrap(w,h,body){
+  return '<svg viewBox="0 0 '+w+' '+h+'" width="100%" height="'+h+'" preserveAspectRatio="xMidYMid meet" style="background:#fff;border:1px solid #e3e8ee;border-radius:6px;display:block">'+body+'</svg>';
+}
+function sTxt(x,y,s,size,anchor,col){
+  return '<text x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" font-size="'+(size||10)+'" fill="'+(col||SC.txt)+'" text-anchor="'+(anchor||"middle")+'" font-family="Inter,system-ui,sans-serif">'+H(s)+'</text>';
+}
+function sLine(x1,y1,x2,y2,col,w,dash){
+  return '<line x1="'+x1.toFixed(1)+'" y1="'+y1.toFixed(1)+'" x2="'+x2.toFixed(1)+'" y2="'+y2.toFixed(1)+'" stroke="'+col+'" stroke-width="'+(w||1)+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+' stroke-linecap="round"/>';
+}
+function sRect(x,y,w,h,fill,stroke,sw,dash){
+  return '<rect x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+Math.max(w,0).toFixed(1)+'" height="'+Math.max(h,0).toFixed(1)+'" fill="'+(fill||"none")+'" stroke="'+(stroke||SC.edge)+'" stroke-width="'+(sw||1.2)+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+'/>';
+}
+function sPoly(pts,fill,stroke,sw){
+  return '<polygon points="'+pts.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' ')+'" fill="'+(fill||"none")+'" stroke="'+(stroke||SC.edge)+'" stroke-width="'+(sw||1.1)+'" stroke-linejoin="round"/>';
+}
+function sCirc(x,y,r,fill){ return '<circle cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="'+r+'" fill="'+fill+'"/>'; }
+function colOf(st){ return st.kind==="stirrup" ? SC.stir : (st.layer==="top" ? SC.top : SC.bot); }
+function dashOf(st){ return st.layer==="top" ? "5 3" : null; }
+function spread(n,dim){ const c=COVER; if(n<=1) return [dim/2]; const d=(dim-2*c)/(n-1), a=[]; for(let i=0;i<n;i++) a.push(c+i*d); return a; }
+function thin(a,n){ return a.length<=n ? a : a.filter((_,i)=>i%Math.ceil(a.length/n)===0); }
+function barDia(d){ const v=d*U.barScale; return U.metric ? String(Math.round(v)) : v.toFixed(2); }
+function diaTxt(d){ return "Ø"+barDia(d); }
+function ratioTxt(kg,vol){ const r=(vol>0)?kg/vol:NaN; return f2(r, Math.abs(r)<10?1:0); }
+function lenTxt(v){
+  const d=cv(v,"len_mm"); if(!isFinite(d)) return "";
+  const a=Math.abs(d);
+  let t=d.toFixed(a>=100?1:a>=10?2:3);
+  if(t.indexOf(".")>=0) t=t.replace(/0+$/,"").replace(/\.$/,"");
+  return t;
+}
+function dims2(a,b){ return lenTxt(a)+" × "+lenTxt(b)+" "+U.lenU; }
+
+/* the designed element, its bar sets, and nothing else */
+function shopModel(type,s){
+  const P=[], cov=COVER, perM=(n,dim)=>Math.max(1,Math.round(n*dim/1000));
+  let mn=0;
+  const mk=(name,kind,W,L,t)=>{const p={name,kind,W,L,t,sets:[]};P.push(p);return p;};
+  const add=(p,dir,dia,count,length,label,layer,kind)=>{
+    const st={mark:"B"+(++mn),dir,dia,count:Math.max(1,Math.round(count)),length:Math.max(length,0),
+      label,layer:layer||"bottom",kind:kind||"bar"};
+    p.sets.push(st); return st;
+  };
+  if(type==="strip"){
+    const p=mk("Strip footing, 1 m slice","footing",s.Brc*1000,1000,s.trc);
+    add(p,"x",s.bars.dia,s.bars.n,p.W-2*cov,"across the width");
+    add(p,"y",s.barsSec.dia,perM(s.barsSec.n,p.W),p.L-2*cov,"along the strip");
+  } else if(type==="square"||type==="rect"){
+    const p=mk("R.C. footing","footing",s.Brc*1000,s.Lrc*1000,s.trc);
+    add(p,"y",s.bars.dia,perM(s.bars.n,p.W),p.L-2*cov,"direction I");
+    add(p,"x",s.bars.dia,perM(s.bars.n,p.L),p.W-2*cov,"direction II");
+  } else if(type==="pm"||type==="tm"){
+    const p=mk("R.C. footing","footing",s.Brc*1000,s.Lrc*1000,s.trc);
+    add(p,"y",s.bars.dia,perM(s.bars.n,p.W),p.L-2*cov,"direction I");
+    add(p,"x",s.barsII.dia,perM(s.barsII.n,p.L),p.W-2*cov,"direction II");
+  } else if(type==="cr"||type==="ct"){
+    const W=(type==="ct"?(s.B1rc+s.B2rc)/2:s.Bav)*1000, L=s.Lrc*1000;
+    const p=mk(type==="ct"?"R.C. footing, trapezoidal, at its average width":"R.C. footing","footing",W,L,s.trc);
+    add(p,"y",s.bars.dia,perM(s.bars.n,p.W),L-2*cov,"top, along","top");
+    add(p,"y",s.barsBott.dia,perM(s.barsBott.n,p.W),L-2*cov,"bottom, along");
+    add(p,"x",s.barsTr.dia,perM(s.barsTr.n,L),W-2*cov,"transverse, top","top");
+  } else if(type==="strap"){
+    const bl=(s.L1rc/2+s.X+s.L2rc/2)*1000, bw=s.b, tb=s.tb;
+    const pb=mk("Strap beam","beam",bw,bl,tb);
+    add(pb,"y",s.bars.dia,s.bars.n,bl-2*cov,"top, along the beam","top");
+    add(pb,"y",s.barsBott.dia,s.barsBott.n,bl-2*cov,"bottom, along the beam");
+    add(pb,"s",10,Math.max(2,Math.round(bl/200)+1),2*((bw-2*cov)+(tb-2*cov)),"stirrups @ "+lenTxt(200),"","stirrup");
+    const f1=mk("Footing F_1","footing",s.B1rc*1000,s.L1rc*1000,s.t1);
+    add(f1,"y",s.bars1.dia,perM(s.bars1.n,f1.W),f1.L-2*cov,"direction I");
+    add(f1,"x",s.bars1.dia,perM(s.bars1.n,f1.L),f1.W-2*cov,"direction II");
+    const f2=mk("Footing F_2","footing",s.B2rc*1000,s.L2rc*1000,s.t2);
+    add(f2,"y",s.bars2.dia,perM(s.bars2.n,f2.W),f2.L-2*cov,"direction I");
+    add(f2,"x",s.bars2.dia,perM(s.bars2.n,f2.L),f2.W-2*cov,"direction II");
+  }
+  return {parts:P};
+}
+
+function shopSchedule(model){
+  const rows=[];
+  for(const p of model.parts) for(const st of p.sets){
+    const total=st.count*st.length/1000;
+    rows.push({mark:st.mark,part:p.name,label:st.label,dia:st.dia,count:st.count,
+      length:st.length,total,totalM:total,kg:barKg(st.dia,total)});
+  }
+  return rows;
+}
+
+function dLegend(p,x,y){
+  let o="";
+  p.sets.forEach((st,i)=>{
+    const yy=y+i*13;
+    o+=sLine(x,yy-3,x+13,yy-3,colOf(st),1.7,dashOf(st));
+    o+=sTxt(x+17,yy,st.mark+"  "+diaTxt(st.dia)+" · "+(st.kind==="stirrup"?st.count+" @ "+lenTxt(200):st.count+" off"),9.5,"start",SC.txt);
+  });
+  return o;
+}
+
+/* horizontal projection */
+function dPlan(p,W,H){
+  const pad=18, leg=p.sets.length*13+6, w=W-2*pad, h=H-2*pad-leg;
+  const sc=Math.min(w/p.W,h/p.L);
+  const bw=p.W*sc, bh=p.L*sc, x0=(W-bw)/2, y0=pad+(h-bh)/2;
+  let o=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
+  for(const st of p.sets){
+    if(st.kind==="stirrup") continue;
+    const c=colOf(st), d=dashOf(st);
+    for(const q of spread(st.count, st.dir==="x"?p.L:p.W)){
+      if(st.dir==="x"){ const y=y0+q*sc; o+=sLine(x0+COVER*sc,y,x0+bw-COVER*sc,y,c,1,d); }
+      else { const x=x0+q*sc; o+=sLine(x,y0+COVER*sc,x,y0+bh-COVER*sc,c,1,d); }
+    }
+  }
+  return svgWrap(W,H,o+dLegend(p,pad,H-leg+2));
+}
+
+/* side view: length across, thickness up */
+function dSide(p,W,H){
+  const pad=18, w=W-2*pad, h=H-2*pad;
+  const sc=Math.min(w/p.L,h/p.t);
+  const bw=p.L*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-bh)/2;
+  let o=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
+  for(const st of p.sets){
+    if(st.kind==="stirrup"){
+      for(const q of spread(st.count,p.L)) o+=sLine(x0+q*sc,y0+COVER*sc,x0+q*sc,y0+bh-COVER*sc,SC.stir,0.7);
+      continue;
+    }
+    const c=colOf(st), d=dashOf(st);
+    const y=st.layer==="top" ? y0+COVER*sc : y0+bh-COVER*sc;
+    if(st.dir==="y") o+=sLine(x0+COVER*sc,y,x0+bw-COVER*sc,y,c,1.7,d);
+    else for(const q of thin(spread(st.count,p.L),24)) o+=sCirc(x0+q*sc,y,2.2,c);
+  }
+  return svgWrap(W,H,o);
+}
+
+/* end view: width across, thickness up */
+function dEnd(p,W,H){
+  const pad=18, w=W-2*pad, h=H-2*pad;
+  const sc=Math.min(w/p.W,h/p.t);
+  const bw=p.W*sc, bh=p.t*sc, x0=(W-bw)/2, y0=pad+(h-bh)/2;
+  let o=sRect(x0,y0,bw,bh,SC.body,SC.edge,1.3);
+  for(const st of p.sets){
+    if(st.kind==="stirrup"){
+      o+=sRect(x0+COVER*sc,y0+COVER*sc,bw-2*COVER*sc,bh-2*COVER*sc,"none",SC.stir,1);
+      continue;
+    }
+    const c=colOf(st), d=dashOf(st);
+    const y=st.layer==="top" ? y0+COVER*sc : y0+bh-COVER*sc;
+    if(st.dir==="x") o+=sLine(x0+COVER*sc,y,x0+bw-COVER*sc,y,c,1.7,d);
+    else for(const q of thin(spread(st.count,p.W),20)) o+=sCirc(x0+q*sc,y,2.2,c);
+  }
+  return svgWrap(W,H,o);
+}
+
+/* 3D: the element as a solid, its bars on their layers */
+function d3D(p,W,H){
+  const ax=Math.cos(Math.PI/6), ay=0.5, pad=16;
+  const pr=(x,y,z)=>[(x-y)*ax,(x+y)*ay-z];
+  const xs=[],ys=[];
+  for(const x of [0,p.W]) for(const y of [0,p.L]) for(const z of [0,p.t]){const q=pr(x,y,z); xs.push(q[0]); ys.push(q[1]);}
+  const minx=Math.min.apply(null,xs),maxx=Math.max.apply(null,xs),miny=Math.min.apply(null,ys),maxy=Math.max.apply(null,ys);
+  const sc=Math.min((W-2*pad)/Math.max(maxx-minx,1),(H-2*pad)/Math.max(maxy-miny,1));
+  const ox=(W-(maxx-minx)*sc)/2-minx*sc, oy=(H-(maxy-miny)*sc)/2-miny*sc;
+  const V=(x,y,z)=>{const q=pr(x,y,z); return [ox+q[0]*sc,oy+q[1]*sc];};
+  const face=(pts,fill,op)=>'<polygon points="'+pts.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' ')+'" fill="'+fill+'" fill-opacity="'+op+'" stroke="none"/>';
+  let o="";
+  o+=face([V(0,0,p.t),V(p.W,0,p.t),V(p.W,p.L,p.t),V(0,p.L,p.t)],"#cfe0f2",0.18);
+  o+=face([V(0,0,0),V(p.W,0,0),V(p.W,0,p.t),V(0,0,p.t)],"#a9c4e0",0.22);
+  o+=face([V(p.W,0,0),V(p.W,p.L,0),V(p.W,p.L,p.t),V(p.W,0,p.t)],"#bcd2ea",0.20);
+  const cov=COVER;
+  for(const st of p.sets){
+    const c=colOf(st);
+    if(st.kind==="stirrup"){
+      for(const q of thin(spread(st.count,p.L),18))
+        o+=sPoly([V(cov,q,cov),V(p.W-cov,q,cov),V(p.W-cov,q,p.t-cov),V(cov,q,p.t-cov)],"none",SC.stir,0.9);
+      continue;
+    }
+    const z=st.layer==="top" ? p.t-cov : cov;
+    if(st.dir==="y"){
+      for(const q of thin(spread(st.count,p.W),16)){ const a=V(q,cov,z), b=V(q,p.L-cov,z); o+=sLine(a[0],a[1],b[0],b[1],c,1.6); }
+    } else {
+      for(const q of thin(spread(st.count,p.L),16)){ const a=V(cov,q,z), b=V(p.W-cov,q,z); o+=sLine(a[0],a[1],b[0],b[1],c,1.6); }
+    }
+  }
+  const E=(a,b)=>o+=sLine(a[0],a[1],b[0],b[1],SC.edge,1.2);
+  for(const z of [0,p.t]){
+    E(V(0,0,z),V(p.W,0,z)); E(V(p.W,0,z),V(p.W,p.L,z)); E(V(p.W,p.L,z),V(0,p.L,z)); E(V(0,p.L,z),V(0,0,z));
+  }
+  for(const x of [0,p.W]) for(const y of [0,p.L]) E(V(x,y,0),V(x,y,p.t));
+  return svgWrap(W,H,o);
+}
+
+/* one straight bar with its length */
+function dBar(r){
+  const W=320,H=76,x0=44,x1=276,y=50;
+  let o=sLine(x0,y,x1,y,SC.bot,2.2);
+  o+=sLine(x0,y-7,x0,y+7,SC.edge,1.2)+sLine(x1,y-7,x1,y+7,SC.edge,1.2);
+  o+=sLine(x0,y-20,x1,y-20,SC.dim,0.8)+sLine(x0,y-23,x0,y-17,SC.dim,0.8)+sLine(x1,y-23,x1,y-17,SC.dim,0.8);
+  o+=sTxt((x0+x1)/2,y-24,lenTxt(r.length)+" "+U.lenU,9.5,"middle",SC.dim);
+  o+=sTxt(4,16,r.mark+" · "+r.count+" "+diaTxt(r.dia),10.5,"start",SC.txt);
+  return svgWrap(W,H,o);
+}
+
+function shopHTML(res){
+  const model=shopModel(state.type,res.s), sched=shopSchedule(model);
+  const conc=model.parts.map(p=>({name:p.name,v:(p.W/1000)*(p.L/1000)*(p.t/1000)}));
+  const concTot=conc.reduce((a,b)=>a+b.v,0);
+  const steelTot=sched.reduce((a,b)=>a+b.kg,0);
+  const kgOf=name=>sched.filter(r=>r.part===name).reduce((a,b)=>a+b.kg,0);
+  const grid='display:grid;grid-template-columns:1fr 1fr;gap:10px';
+  const cap='font-size:11px;color:#5b6472;text-align:center;margin-top:3px';
+
+  let h='<div class="card"><h3>Shop drawing</h3>';
+  for(const p of model.parts){
+    h+='<h4 style="margin:16px 0 8px">'+H(p.name)+' · '+H(dims2(p.W,p.L))+' × '+H(lenTxt(p.t)+" "+U.lenU)+'</h4>'+
+       '<div style="'+grid+'">'+
+       '<div>'+d3D(p,430,280)+'<div style="'+cap+'">3D</div></div>'+
+       '<div>'+dPlan(p,430,250)+'<div style="'+cap+'">plan · '+H(dims2(p.W,p.L))+'</div></div>'+
+       '<div>'+dSide(p,430,180)+'<div style="'+cap+'">side view · '+H(dims2(p.L,p.t))+'</div></div>'+
+       '<div>'+dEnd(p,430,180)+'<div style="'+cap+'">end view · '+H(dims2(p.W,p.t))+'</div></div>'+
+       '</div>';
+  }
+  h+='</div>';
+
+  h+='<div class="card"><h3>Bar schedule</h3>'+
+     '<table><thead><tr><th>Mark</th><th>Member</th><th>Position</th><th class="num">Ø</th><th class="num">Length</th><th class="num">No.</th><th class="num">Total length</th><th class="num">Weight</th></tr></thead><tbody>'+
+     sched.map(r=>'<tr><td>'+H(r.mark)+'</td><td>'+H(r.part)+'</td><td>'+H(r.label)+'</td>'+
+       '<td class="num">'+barDia(r.dia)+'</td>'+
+       '<td class="num">'+lenTxt(r.length)+'</td>'+
+       '<td class="num">'+r.count+'</td>'+
+       '<td class="num">'+lenTxt(r.totalM*1000)+'</td>'+
+       '<td class="num">'+f2(r.kg*U.kWt,1)+'</td></tr>').join('')+
+     '</tbody><tfoot><tr><td colspan="6">Total steel</td><td class="num">'+lenTxt(sched.reduce((a,b)=>a+b.totalM,0)*1000)+' '+H(U.lenU)+'</td><td class="num">'+f2(steelTot*U.kWt,1)+' '+H(U.wtU)+'</td></tr></tfoot></table></div>';
+
+  h+='<div class="card"><h3>Bar details</h3><div style="'+grid+'">'+sched.map(r=>dBar(r)).join('')+'</div></div>';
+
+  h+='<div class="card"><h3>Quantities</h3><table><thead><tr><th>Item</th><th class="num">Concrete</th><th class="num">Steel</th><th class="num">Steel per concrete</th></tr></thead><tbody>'+
+     conc.map(c=>'<tr><td>'+H(c.name)+'</td><td class="num">'+f2(c.v*U.kVol,3)+'</td><td class="num">'+f2(kgOf(c.name)*U.kWt,1)+'</td><td class="num">'+ratioTxt(kgOf(c.name)*U.kWt,c.v*U.kVol)+'</td></tr>').join('')+
+     '</tbody><tfoot><tr><td>Total</td><td class="num">'+f2(concTot*U.kVol,3)+' '+H(U.volU)+'</td><td class="num">'+f2(steelTot*U.kWt,1)+' '+H(U.wtU)+'</td><td class="num">'+ratioTxt(steelTot*U.kWt,concTot*U.kVol)+' '+H(U.wtU)+'/'+H(U.volU)+'</td></tr></tfoot></table></div>';
+
+  h+='<div class="foot"><button id="prev">Back</button></div>';
+  return h;
 }
 
 function render(){
@@ -1273,16 +1530,19 @@ function render(){
   const names=res.steps.map(x=>x.title);
   $("#steps").innerHTML=names.map((n,i)=>
     '<button data-i="'+i+'" aria-current="'+(i===state.step)+'">'+(i+1)+'. '+H(n)+'</button>').join("")+
-    '<button data-i="'+names.length+'" aria-current="'+(state.step===names.length)+'">Summary</button>';
+    '<button data-i="'+names.length+'" aria-current="'+(state.step===names.length)+'">Summary</button>'+
+    '<button data-i="'+(names.length+1)+'" aria-current="'+(state.step===names.length+1)+'">Shop drawing</button>';
   const host=$("#screen");
   if(state.view==="all" && !state.busy){
     state.busy=true;
     let html="";
     for(let i=0;i<res.steps.length;i++){ state.step=i; render(); html+=host.innerHTML; }
     state.step=res.steps.length; render(); html+=host.innerHTML;
+    state.step=res.steps.length+1; render(); html+=host.innerHTML;
     state.busy=false; state.view="built";
     host.innerHTML=html; return;
   }
+  if(state.step===names.length+1){ host.innerHTML=shopHTML(res); return; }
   if(state.step>=names.length){ host.innerHTML=barText(summaryHTML(res)); return; }
   const st=res.steps[state.step];
   let h='<div class="card"><h3>'+(state.step+1)+'. '+H(st.title)+'</h3><div class="sub">'+H(st.sub)+'</div>';
