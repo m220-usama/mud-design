@@ -59,9 +59,22 @@ svg{display:block;max-width:100%;height:auto}
       <div class="body">
         <label for="type">Footing type</label>
         <select id="type">
-          <option value="strip">Strip footing (per metre)</option>
-          <option value="square">Isolated square footing</option>
-          <option value="rect">Isolated rectangular footing</option>
+          <optgroup label="Design of Strip Footings">
+            <option value="strip">Strip footing (per metre)</option>
+          </optgroup>
+          <optgroup label="Design of Isolated Footings">
+            <option value="square">Isolated (square)</option>
+            <option value="rect">Isolated rectangular</option>
+            <option value="pm">Isolated, permanent moment</option>
+            <option value="tm">Isolated, temporary moment</option>
+          </optgroup>
+          <optgroup label="Design of Combined Footings">
+            <option value="cr">Combined rectangular (property line)</option>
+            <option value="ct">Combined trapezoidal (property line)</option>
+          </optgroup>
+          <optgroup label="Design of Strap Beam">
+            <option value="strap">Strap beam</option>
+          </optgroup>
         </select>
         <div id="fields"></div>
         <div style="display:flex;gap:8px;margin-top:16px">
