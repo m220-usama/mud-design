@@ -322,7 +322,7 @@ function shearCodeRows(t, qu, Fcu){
   return {rows:[
       ["Maximum shear stress","q_umax = 0.70 sqrt(F_cu/1.5), max 4.4",qum,"N/mm²","p.4-28"],
       ["Thickness","t = "+convText(f(t,0)+" mm"),null,null,"p.4-23"],
-      ["Concrete alone","t < "+convText("250 mm")+": "+(need?"not permitted":"permitted"),null,null,"p.4-23"],
+      ["Concrete alone in shear",(need?"not permitted, t >= ":"permitted, t < ")+convText("250 mm"),null,null,"p.4-23"],
       ["Stirrups","5 Ø8/m at s <= "+convText("200 mm")+": "+(need?"required":"not required"),null,null,"p.4-23"]],
     check:["Maximum shear",qu,qum,"q_u <= q_umax","p.4-28"]};
 }
@@ -579,7 +579,7 @@ function computeInner(type, I){
              ["Effective depth","d = C1 x sqrt(M_act x 10^6 / (F_cu x 1000))",dReq,"mm","p.21"],
              ["R.C. thickness","t_r.c. = d + "+COVER+" mm, rounded up to 50 mm",trc,"mm","p.21"],
              ["Effective depth used","d = t_r.c. - "+COVER,d,"mm","p.21"]]},
-      {id:"shear",title:"Shear check",sub:"Critical section at d/2 from the wall face; concrete carries the shear.",
+      {id:"shear",title:"Shear check",sub:"Critical section at d/2 from the wall face; the shear stress is checked against the concrete alone and against the maximum.",
        rows:[["Critical length","l = Z - d/2",l,"m","p.23"],
              ["Shear force","Q_u = F_act x l x 1.0",Qu,"kN","p.23"],
              ["Actual shear stress","q_u = Q_u x 10^3 / (1000 x d)",qu,"N/mm²","p.23"],
